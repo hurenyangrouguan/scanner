@@ -441,10 +441,10 @@ private fun ScanTile(
         FilterType.BW -> stringResource(R.string.filter_bw)
         FilterType.GRAY -> stringResource(R.string.filter_gray)
     }
-    val badgeLabel = if (page.isUsedAi) {
-        stringResource(R.string.home_ai_crop)
-    } else {
-        stringResource(R.string.filter_original)
+    val badgeLabel = when {
+        !page.isPrepared -> stringResource(R.string.home_unprepared)
+        page.isUsedAi -> stringResource(R.string.home_ai_crop)
+        else -> stringResource(R.string.home_full_frame)
     }
 
     GlassCard(

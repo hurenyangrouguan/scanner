@@ -38,6 +38,8 @@ import java.util.UUID
 sealed interface CameraEvent {
 
     data class OnCaptured(val pageId: String) : CameraEvent
+
+    data class OnBatchCaptured(val pageIds: List<String>) : CameraEvent
 }
 
 /**
@@ -50,7 +52,9 @@ data class CameraUiState(
     val lastPageId: String? = null,
     val lastOriginalPath: String? = null,
     val errorMessage: String? = null,
-    val isAutoCropEnabled: Boolean = true
+    val isAutoCropEnabled: Boolean = true,
+    val isBatchMode: Boolean = false,
+    val batchPageIds: List<String> = emptyList()
 )
 
 /**
@@ -103,6 +107,24 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         mUiState.update { it.copy(errorMessage = null) }
     }
 
+    fun setBatchMode(isBatchMode: Boolean) {
+        val current = mUiState.value
+        if (current.isCapturing || current.batchPageIds.isNotEmpty() || current.isBatchMode == isBatchMode) {
+            return
+        }
+        mUiState.update { it.copy(isBatchMode = isBatchMode) }
+    }
+
+    fun finishBatch() {
+        val current = mUiState.value
+        if (current.isCapturing || current.batchPageIds.isEmpty()) {
+            return
+        }
+        viewModelScope.launch {
+            mEvents.emit(CameraEvent.OnBatchCaptured(current.batchPageIds.toList()))
+        }
+    }
+
     private fun handleImageSaved(pageId: String, target: File) {
         val app = getApplication<Application>()
         viewModelScope.launch {
@@ -137,15 +159,23 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     TAG,
                     "原图已保存: ${page.originalWidth}x${page.originalHeight}, 文件=${target.name}"
                 )
-                mUiState.update {
-                    it.copy(
+                val isBatch = mUiState.value.isBatchMode
+                mUiState.update { current ->
+                    val updated = current.copy(
                         isCapturing = false,
                         lastPageId = page.id,
                         lastOriginalPath = target.absolutePath,
                         errorMessage = null
                     )
+                    if (isBatch) {
+                        updated.copy(batchPageIds = current.batchPageIds + page.id)
+                    } else {
+                        updated
+                    }
                 }
-                mEvents.emit(CameraEvent.OnCaptured(page.id))
+                if (!isBatch) {
+                    mEvents.emit(CameraEvent.OnCaptured(page.id))
+                }
             } catch (e: IOException) {
                 LogUtil.e(TAG, "原图入库失败", e)
                 ImageStore.deleteQuietly(target)

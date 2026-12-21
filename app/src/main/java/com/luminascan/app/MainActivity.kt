@@ -15,6 +15,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.luminascan.app.feature.batch.BatchScreen
+import com.luminascan.app.feature.batch.BatchViewModel
 import com.luminascan.app.feature.camera.CameraScreen
 import com.luminascan.app.feature.camera.CameraViewModel
 import com.luminascan.app.feature.editor.EditorScreen
@@ -80,11 +82,33 @@ fun LuminaNavHost() {
                         popUpTo(ROUTE_HOME)
                     }
                 },
+                onBatchCaptured = { pageIds ->
+                    val path = pageIds.joinToString(SEPARATOR_IDS)
+                    navController.navigate("$ROUTE_BATCH_PREFIX$path") {
+                        popUpTo(ROUTE_HOME)
+                    }
+                },
                 onOpenLastPage = { pageId ->
                     navController.navigate("$ROUTE_EDITOR_PREFIX$pageId") {
                         popUpTo(ROUTE_HOME)
                     }
                 }
+            )
+        }
+        composable(
+            route = ROUTE_BATCH,
+            arguments = listOf(navArgument(ARG_PAGE_IDS) { type = NavType.StringType })
+        ) { backStackEntry ->
+            val rawIds = backStackEntry.arguments?.getString(ARG_PAGE_IDS).orEmpty()
+            val pageIds = rawIds.split(SEPARATOR_IDS).filter { it.isNotBlank() }
+            val batchViewModel: BatchViewModel = viewModel(
+                key = "batch_${rawIds.hashCode()}",
+                factory = BatchViewModel.factory(application, pageIds)
+            )
+            BatchScreen(
+                viewModel = batchViewModel,
+                onBackHome = { navController.popBackStack(ROUTE_HOME, false) },
+                onOpenPage = { pageId -> navController.navigate("$ROUTE_EDITOR_PREFIX$pageId") }
             )
         }
         composable(
@@ -105,7 +129,11 @@ fun LuminaNavHost() {
 }
 
 private const val ARG_PAGE_ID = "pageId"
+private const val ARG_PAGE_IDS = "pageIds"
 private const val ROUTE_HOME = "home"
 private const val ROUTE_CAMERA = "camera"
 private const val ROUTE_EDITOR = "editor/{$ARG_PAGE_ID}"
 private const val ROUTE_EDITOR_PREFIX = "editor/"
+private const val ROUTE_BATCH = "batch/{$ARG_PAGE_IDS}"
+private const val ROUTE_BATCH_PREFIX = "batch/"
+private const val SEPARATOR_IDS = "."

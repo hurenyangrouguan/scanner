@@ -36,6 +36,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,6 +52,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
@@ -74,6 +76,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
@@ -115,6 +118,7 @@ import com.luminascan.app.ui.theme.AccentBlueBright
 import com.luminascan.app.ui.theme.AccentCyan
 import com.luminascan.app.ui.theme.CameraBlack
 import com.luminascan.app.ui.theme.Danger
+import com.luminascan.app.ui.theme.Ink
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -130,6 +134,7 @@ fun CameraScreen(
     viewModel: CameraViewModel,
     onClose: () -> Unit,
     onCaptured: (String) -> Unit,
+    onBatchCaptured: (List<String>) -> Unit,
     onOpenLastPage: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -160,6 +165,7 @@ fun CameraScreen(
             viewModel = viewModel,
             onClose = onClose,
             onCaptured = onCaptured,
+            onBatchCaptured = onBatchCaptured,
             onOpenLastPage = onOpenLastPage
         )
     } else {
@@ -310,12 +316,14 @@ private fun CameraContent(
     viewModel: CameraViewModel,
     onClose: () -> Unit,
     onCaptured: (String) -> Unit,
+    onBatchCaptured: (List<String>) -> Unit,
     onOpenLastPage: (String) -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val latestOnCaptured by rememberUpdatedState(onCaptured)
+    val latestOnBatchCaptured by rememberUpdatedState(onBatchCaptured)
     val latestOnClose by rememberUpdatedState(onClose)
     val previewView = remember {
         PreviewView(context).apply {
@@ -341,8 +349,9 @@ private fun CameraContent(
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
-            if (event is CameraEvent.OnCaptured) {
-                latestOnCaptured(event.pageId)
+            when (event) {
+                is CameraEvent.OnCaptured -> latestOnCaptured(event.pageId)
+                is CameraEvent.OnBatchCaptured -> latestOnBatchCaptured(event.pageIds)
             }
         }
     }
@@ -543,29 +552,41 @@ private fun CameraContent(
             }
             Spacer(Modifier.height(14.dp))
             Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(Color(0x6604070F))
-                    .border(1.dp, Color.White.copy(alpha = 0.13f), RoundedCornerShape(50))
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
+                Row(
                     modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(if (state.isAutoCropEnabled) Color(0xFF7CF2FF) else Color(0xFFFFC27A))
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = stringResource(
-                        if (state.isAutoCropEnabled) R.string.camera_ai_on else R.string.camera_ai_off
-                    ),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        color = Color.White.copy(alpha = 0.92f),
-                        fontSize = 11.sp
-                    ),
-                    maxLines = 1
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0x6604070F))
+                        .border(1.dp, Color.White.copy(alpha = 0.13f), RoundedCornerShape(50))
+                        .padding(horizontal = 11.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(if (state.isAutoCropEnabled) Color(0xFF7CF2FF) else Color(0xFFFFC27A))
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(
+                            if (state.isAutoCropEnabled) R.string.camera_ai_on else R.string.camera_ai_off
+                        ),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            color = Color.White.copy(alpha = 0.92f),
+                            fontSize = 10.5.sp
+                        ),
+                        maxLines = 1
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                CameraModeSwitch(
+                    isBatchMode = state.isBatchMode,
+                    enabled = isCameraReady && !state.isCapturing && state.batchPageIds.isEmpty(),
+                    onSelect = viewModel::setBatchMode
                 )
             }
             AnimatedVisibility(
@@ -642,31 +663,21 @@ private fun CameraContent(
                 .padding(bottom = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(
-                modifier = Modifier
-                    .padding(horizontal = 26.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color(0x6604070F))
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(50))
-                    .padding(horizontal = 13.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = Color(0xFF7CF2FF),
-                    modifier = Modifier.size(13.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = stringResource(R.string.camera_hint),
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        color = Color.White.copy(alpha = 0.88f),
-                        fontSize = 11.5.sp
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            if (state.isBatchMode) {
+                if (state.batchPageIds.isNotEmpty()) {
+                    GradientButton(
+                        text = stringResource(R.string.camera_batch_done, state.batchPageIds.size),
+                        icon = Icons.Rounded.Check,
+                        onClick = { viewModel.finishBatch() },
+                        enabled = isCameraReady && !state.isCapturing,
+                        height = 46.dp,
+                        contentPadding = PaddingValues(horizontal = 22.dp)
+                    )
+                } else {
+                    CameraHintPill(text = stringResource(R.string.camera_batch_hint))
+                }
+            } else {
+                CameraHintPill(text = stringResource(R.string.camera_hint))
             }
             Spacer(Modifier.height(18.dp))
             Row(
@@ -710,7 +721,7 @@ private fun CameraContent(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = 152.dp)
+                    .padding(bottom = if (state.isBatchMode && state.batchPageIds.isNotEmpty()) 196.dp else 152.dp)
                     .clip(RoundedCornerShape(50))
                     .background(Color(0xD90A1226))
                     .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(50))
@@ -742,32 +753,62 @@ private fun CameraContent(
 private fun LastScanThumbnail(state: CameraUiState, onOpenLastPage: (String) -> Unit) {
     val pageId = state.lastPageId
     val path = state.lastOriginalPath
+    val batchCount = state.batchPageIds.size
     if (pageId != null && path != null) {
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .shadow(14.dp, CircleShape, clip = false, ambientColor = Color(0x6604070F))
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.12f))
-                .border(
-                    width = 1.5.dp,
-                    brush = Brush.linearGradient(
-                        listOf(Color.White.copy(alpha = 0.80f), AccentCyan.copy(alpha = 0.45f))
-                    ),
-                    shape = CircleShape
-                )
-                .clickable(role = Role.Button) { onOpenLastPage(pageId) },
-            contentAlignment = Alignment.Center
-        ) {
-            AsyncImage(
-                model = File(path),
-                contentDescription = stringResource(R.string.camera_last_scan),
-                contentScale = ContentScale.Crop,
+        Box(modifier = Modifier.size(56.dp)) {
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(3.dp)
+                    .shadow(14.dp, CircleShape, clip = false, ambientColor = Color(0x6604070F))
                     .clip(CircleShape)
-            )
+                    .background(Color.White.copy(alpha = 0.12f))
+                    .border(
+                        width = 1.5.dp,
+                        brush = Brush.linearGradient(
+                            listOf(Color.White.copy(alpha = 0.80f), AccentCyan.copy(alpha = 0.45f))
+                        ),
+                        shape = CircleShape
+                    )
+                    .clickable(
+                        enabled = batchCount == 0,
+                        role = Role.Button,
+                        onClick = { onOpenLastPage(pageId) }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                AsyncImage(
+                    model = File(path),
+                    contentDescription = stringResource(R.string.camera_last_scan),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(3.dp)
+                        .clip(CircleShape)
+                )
+            }
+            if (batchCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(22.dp)
+                        .shadow(5.dp, CircleShape, clip = false, ambientColor = Color(0x88246BFD))
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(AccentBlue, AccentBlueBright)))
+                        .border(1.5.dp, Color.White, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (batchCount > 99) "99+" else batchCount.toString(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = Color.White,
+                            fontSize = 9.sp,
+                            letterSpacing = 0.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        maxLines = 1
+                    )
+                }
+            }
         }
     } else {
         Box(
@@ -785,6 +826,100 @@ private fun LastScanThumbnail(state: CameraUiState, onOpenLastPage: (String) -> 
                 modifier = Modifier.size(21.dp)
             )
         }
+    }
+}
+
+@Composable
+private fun CameraModeSwitch(
+    isBatchMode: Boolean,
+    enabled: Boolean,
+    onSelect: (Boolean) -> Unit
+) {
+    val shape = RoundedCornerShape(50)
+    Row(
+        modifier = Modifier
+            .alpha(if (enabled) 1f else 0.55f)
+            .clip(shape)
+            .background(Color(0x6604070F))
+            .border(1.dp, Color.White.copy(alpha = 0.13f), shape)
+            .padding(3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CameraModeSegment(
+            text = stringResource(R.string.camera_mode_single),
+            isSelected = !isBatchMode,
+            enabled = enabled,
+            onClick = { onSelect(false) }
+        )
+        CameraModeSegment(
+            text = stringResource(R.string.camera_mode_batch),
+            isSelected = isBatchMode,
+            enabled = enabled,
+            onClick = { onSelect(true) }
+        )
+    }
+}
+
+@Composable
+private fun CameraModeSegment(
+    text: String,
+    isSelected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .then(
+                if (isSelected) {
+                    Modifier.background(Color.White.copy(alpha = 0.92f))
+                } else {
+                    Modifier
+                }
+            )
+            .clickable(enabled = enabled, role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium.copy(
+                color = if (isSelected) Ink else Color.White.copy(alpha = 0.78f),
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 11.sp
+            ),
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun CameraHintPill(text: String) {
+    Row(
+        modifier = Modifier
+            .padding(horizontal = 26.dp)
+            .clip(RoundedCornerShape(50))
+            .background(Color(0x6604070F))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(50))
+            .padding(horizontal = 13.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.AutoAwesome,
+            contentDescription = null,
+            tint = Color(0xFF7CF2FF),
+            modifier = Modifier.size(13.dp)
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall.copy(
+                color = Color.White.copy(alpha = 0.88f),
+                fontSize = 11.5.sp
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

@@ -3,7 +3,7 @@
 Lumina Scan 是一款完全离线、开源的 Android 文档扫描应用：用摄像头最大分辨率拍摄纸质文档，由端侧 AI 模型 DocQuadNet-256 自动识别纸张四边，完成透视裁切与画质增强，并以 A4 PDF 或逐页 JPG 导出到 `Download/scanner`。界面采用自研的液态玻璃设计语言：流动极光背景、半透明玻璃卡片、镜面高光、细描边与柔和投影。
 
 - 包名：`com.luminascan.app`
-- 版本：`1.0.0`（versionCode 1）
+- 版本：`1.1.0`（versionCode 2）
 - 系统要求：Android 8.0+（minSdk 26），targetSdk / compileSdk 35
 - 应用代码许可：GPL-3.0，见 [LICENSE](LICENSE)
 - 第三方组件与模型：见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
@@ -21,19 +21,21 @@ Lumina Scan 是一款完全离线、开源的 Android 文档扫描应用：用�
 | 导出 PDF / 图片 | 单页或图库多选批量导出；PDF 为多页 A4 版式，图片为逐页 JPG；统一写入 `Download/scanner`，目录不存在时自动创建。 |
 | 原图留存 | 相机拍摄的原始 JPEG 直接保存到应用专属目录，保持全分辨率，不因裁切或滤镜而改写。 |
 | 图库与多选 | 最近扫描网格、长按/选择进入多选、全选、批量导出与批量删除（同步清理原图与成片）。 |
+| 连拍多页 | 相机切换“连拍”后连续拍摄多页；点“完成 · N 页”进入多页处理页，AI 逐页自动裁切并可逐页微调，最后一次性导出多页 PDF 或逐页 JPG。 |
 | 隐私与离线 | 无网络权限；模型与字体随 APK 打包，首次使用无需下载。 |
 
 ## 使用流程
 
 1. **首页**：品牌区、主视觉玻璃卡片与“开始扫描”按钮，下方是扫描图库。点击“选择”或长按扫描卡片进入多选模式，可全选、批量导出与删除。
-2. **拍摄页**：全屏 CameraX 预览、文档取景框（四角发光括号、流动扫描光束、可开关的 3×3 参考网格）、实际分辨率标签、AI 裁切状态、闪光灯、参考网格开关、最近扫描缩略图与快门。首次进入会请求相机权限，拒绝后可重新授权或前往系统设置。
-3. **编辑页**：
+2. **拍摄页**：全屏 CameraX 预览、文档取景框（四角发光括号、流动扫描光束、可开关的 3×3 参考网格）、实际分辨率标签、AI 裁切状态、“单张 / 连拍”切换、闪光灯、参考网格开关、最近扫描缩略图与快门。单张模式拍完即进入编辑；连拍模式可连续拍摄多页，缩略图角标显示本批已拍页数，点击“完成 · N 页”进入多页处理页。首次进入会请求相机权限，拒绝后可重新授权或前往系统设置。
+3. **多页处理页**：连拍完成后按顺序对每页运行 AI 自动裁切与增强，显示进度“第 x / N 页”；完成后以双列玻璃卡片展示各页成片，点击任一页可进入编辑页逐页微调；底部可“返回首页”或“导出 N 页”，一次导出多页 A4 PDF 或逐页 JPG。
+4. **编辑页**：
    - 顶部：返回、AI 置信度/手动副标题、“重新识别”。
    - 分段切换：“成片预览”与“调整边框”。调整边框中可拖动四个玻璃角点贴合纸张边缘，松手约半秒后自动重建成片。
    - 滤镜：原图、增强、黑白、灰度；切换后从原始大图重新渲染，处理中显示加载指示。
    - 底部：“保存并返回”与“导出”。改动会自动保存，返回时会等待最新一次渲染完成。
-4. **导出弹层**：选择 PDF 或图片格式，确认后写入 `Download/scanner`，成功页列出实际文件路径。
-5. **设置与关于**：显示原图目录、成片目录、导出目录；可关闭“拍摄后自动 AI 裁切”；展示模型信息和完整第三方许可列表。
+5. **导出弹层**：选择 PDF 或图片格式，确认后写入 `Download/scanner`，成功页列出实际文件路径。
+6. **设置与关于**：显示原图目录、成片目录、导出目录；可关闭“拍摄后自动 AI 裁切”；展示模型信息和完整第三方许可列表。
 
 ## 关键技术实现
 
@@ -115,6 +117,7 @@ LuminaScan/
 │       │   │   │   ├── home/            # HomeScreen、HomeViewModel
 │       │   │   │   ├── camera/          # CameraScreen、CameraViewModel、CameraBinder
 │       │   │   │   ├── editor/          # EditorScreen、EditorViewModel、CropOverlay
+│       │   │   │   ├── batch/           # BatchScreen、BatchViewModel、BatchTopBar 等多页组件
 │       │   │   │   ├── export/          # ExportManager、ExportSheet
 │       │   │   │   └── settings/        # SettingsDialog
 │       │   │   └── ui/
@@ -171,7 +174,7 @@ APK 输出：`app/build/outputs/apk/release/app-release.apk`。
   - `DocQuadPostprocessorTest`（9 项）：真实模型输出黄金样例（合成文档照片，四角偏差 < 3.5% 画面）、空白图回退、仅掩码矩形重建、5×5 二次峰拟合、置信度、几何惩罚、letterbox 映射。
 - 发布包校验：
   - `apksigner verify`：v2 签名有效；
-  - `aapt2 dump badging`：`com.luminascan.app`、`versionName 1.0.0`、`targetSdk 35`、`minSdk 26`、`native-code: arm64-v8a, armeabi-v7a, x86_64`；
+  - `aapt2 dump badging`：`com.luminascan.app`、`versionName 1.1.0`、`versionCode 2`、`targetSdk 35`、`minSdk 26`、`native-code: arm64-v8a, armeabi-v7a, x86_64`；
   - `zipalign -c -P 16 4`：通过（支持 16 KB 页大小）；
   - 权限仅有 `CAMERA`、旧系统 `WRITE_EXTERNAL_STORAGE (maxSdkVersion=28)` 与 AndroidX 内部动态接收器权限，无 `INTERNET`。
 - 修复了 1.0.0 首次构建的启动闪退：首页曾将自适应图标 XML（`R.mipmap.ic_launcher`）传给 `painterResource`，现改为独立位图 `R.drawable.ic_brand_mark`。
