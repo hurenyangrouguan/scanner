@@ -1,0 +1,31 @@
+DocQuadNet-256 — Document Quadrilateral Detection Model
+========================================================
+
+Model file bundled with Lumina Scan:
+  app/src/main/assets/docquadnet256.onnx
+  SHA-256: 700b533eb6069342c4ab661ac308c5cd38fefcf483443883d8375d3905ef9021
+
+Source:
+  DocQuadNet-256 · EntropIA (v4)
+  https://huggingface.co/agusnieto77/docquadnet-256-entropia
+
+Upstream project:
+  MakeACopy — https://github.com/egdels/makeacopy
+  Original architecture and training: MakeACopy contributors,
+  Copyright 2026 Christian Kierdorf.
+  Fine-tuned archival document weights: HLab (hlab.com.ar), 2026.
+
+License:
+  Apache License, Version 2.0 — see APACHE-2.0.txt in this directory.
+  The model is redistributed unmodified. The model and its derivatives
+  remain under Apache-2.0; the Lumina Scan application as a whole is
+  distributed under GPL-3.0.
+
+Architecture and I/O contract (as published by the model authors):
+  MobileNetV3-Large + FPN backbone, 256 x 256 RGB input tensor [1, 3, 256, 256].
+  Outputs: corner_heatmaps [1, 4, 64, 64] and mask_logits [1, 1, 64, 64].
+  Preprocessing: black letterbox to 256 x 256, RGB values normalized to [0, 1].
+
+Limitations documented by the model authors:
+  Single convex quadrilateral only (no page flattening), documents on busy
+  patterned fabric may be missed, and evaluation was done on archival photos.

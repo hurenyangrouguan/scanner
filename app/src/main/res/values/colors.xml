@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="color_ink">#FF0B1226</color>
+    <color name="color_ink_secondary">#FF5B647A</color>
+    <color name="color_ink_tertiary">#FF8A93A8</color>
+    <color name="color_accent_blue">#FF246BFD</color>
+    <color name="color_accent_cyan">#FF11B8D4</color>
+    <color name="color_accent_violet">#FF8B6CFF</color>
+    <color name="color_accent_peach">#FFFFA07A</color>
+    <color name="color_window_bg">#FFF2F5FC</color>
+    <color name="color_glass_white">#FFFFFFFF</color>
+    <color name="color_camera_bg">#FF050812</color>
+    <color name="ic_launcher_background">#FF0C1B3F</color>
+</resources>
