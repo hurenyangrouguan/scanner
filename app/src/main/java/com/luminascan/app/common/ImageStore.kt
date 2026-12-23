@@ -23,6 +23,10 @@ object ImageStore {
     private const val ORIGINALS_DIR = "originals"
     private const val SCANS_DIR = "scans"
     private const val JPEG_EXT = ".jpg"
+    private const val MAX_SAMPLE = 16
+    private const val DECODE_BUDGET_RATIO = 0.42
+    private const val DECODE_SLACK = 1.25
+    private const val BYTES_PER_ARGB = 4.0
 
     fun originalsDir(context: Context): File {
         return ensureDir(File(ensurePictureBase(context), "$APP_DIR/$ORIGINALS_DIR"))
@@ -84,7 +88,7 @@ object ImageStore {
     }
 
     /**
-     * 解码并按 EXIF 方向校正，长边不超过 maxDim。
+     * 解码并按 EXIF 方向校正，按 maxDim 与堆上限选择最小采样倍率。
      */
     fun decodeOriented(file: File, maxDim: Int): Bitmap? {
         if (!file.exists()) {
@@ -98,12 +102,9 @@ object ImageStore {
             return null
         }
         val orientation = readOrientation(file)
-        var sample = 1
-        while (maxOf(rawWidth, rawHeight) / sample > maxDim) {
-            sample *= 2
-        }
+        var sample = chooseSample(rawWidth, rawHeight, maxDim, orientation)
         var attempt = 0
-        while (attempt < 3) {
+        while (attempt < 4) {
             try {
                 val options = BitmapFactory.Options().apply {
                     inSampleSize = sample
@@ -122,6 +123,31 @@ object ImageStore {
             }
         }
         return null
+    }
+
+    private fun chooseSample(rawWidth: Int, rawHeight: Int, maxDim: Int, orientation: Int): Int {
+        val maxBytes = Runtime.getRuntime().maxMemory()
+        val hasTransform = orientation != ExifInterface.ORIENTATION_NORMAL &&
+            orientation != ExifInterface.ORIENTATION_UNDEFINED
+        val copies = if (hasTransform) 2.0 else 1.0
+        val pixelBudget = if (maxBytes > 0L) {
+            (maxBytes * DECODE_BUDGET_RATIO / (BYTES_PER_ARGB * copies) * DECODE_SLACK).toLong()
+        } else {
+            Long.MAX_VALUE / 4
+        }
+        var sample = 1
+        val targetLimit = maxDim.toLong().coerceAtLeast(1L) * 2L
+        while (sample < MAX_SAMPLE && maxOf(rawWidth, rawHeight) / sample > targetLimit) {
+            sample *= 2
+        }
+        while (sample < MAX_SAMPLE && decodedPixels(rawWidth, rawHeight, sample) > pixelBudget) {
+            sample *= 2
+        }
+        return sample
+    }
+
+    private fun decodedPixels(rawWidth: Int, rawHeight: Int, sample: Int): Long {
+        return (rawWidth / sample).toLong() * (rawHeight / sample).toLong()
     }
 
     fun applyExifOrientation(src: Bitmap, orientation: Int): Bitmap {
@@ -159,7 +185,10 @@ object ImageStore {
             src
         } catch (e: OutOfMemoryError) {
             LogUtil.e(TAG, "应用 EXIF 方向时内存不足", e)
-            src
+            if (!src.isRecycled) {
+                src.recycle()
+            }
+            throw e
         }
     }
 

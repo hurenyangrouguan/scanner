@@ -3,7 +3,7 @@
 Lumina Scan 是一款完全离线、开源的 Android 文档扫描应用：用摄像头最大分辨率拍摄纸质文档，由端侧 AI 模型 DocAligner（FastViT-SA24 主模型 + LC100 辅助模型）自动识别纸张四边，完成透视裁切与画质增强，并结合加速计与陀螺仪校正拍摄倾角造成的透视比例与方向偏差，以 A4 PDF 或逐页 JPG 导出到 `Download/scanner`。界面采用自研的液态玻璃设计语言：流动极光背景、半透明玻璃卡片、镜面高光、细描边与柔和投影。
 
 - 包名：`com.luminascan.app`
-- 版本：`1.3.0`（versionCode 4）
+- 版本：`1.3.1`（versionCode 5）
 - 系统要求：Android 8.0+（minSdk 26），targetSdk / compileSdk 35
 - 应用代码许可：GPL-3.0，见 [LICENSE](LICENSE)
 - 第三方组件与模型：见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
@@ -75,8 +75,12 @@ Lumina Scan 是一款完全离线、开源的 Android 文档扫描应用：用�
 
 ### 3. 透视校正、姿态矫正与滤镜
 
-- 原图永不改写；检测与成片处理的位图长边上限为 3200 px，以控制内存峰值。
-- 基础透视：`Matrix.setPolyToPoly` 四点映射源四边形到矩形，长边不超过 3200 px，抗锯齿 + 双线性过滤。
+- 原图永不改写；成片采用内存感知的高清管线（`ImageProcessor.maxProcessDim()` + `ImageStore.decodeOriented`）：
+  - 以 `Runtime.maxMemory()` 的 60% 作为“源位图 + 成片位图”峰值预算，动态得到 2560–8192 px 的长边上限（512 MB 堆约 7155 px，768 MB 及以上 8192 px）；
+  - 解码采样同时受目标长边、EXIF 方向旋转所需临时副本与堆预算约束，只选择满足条件的最小 2 的幂采样倍率，不再把 4000 px 原图固定压成 2000 px；
+  - 12 MP（4000×3000）在常见设备上保持全分辨率；48 MP（8000×6000）在 512 MB 堆设备上解码到 4000×3000，在 768 MB 堆设备上可保留 8000×6000；108 MP 输出约 6000×4500；
+  - 滤镜改为 64 行分条读写，取消整图 `IntArray` 副本；裁切后立即回收源位图；透视输出内存不足时把目标长边按 2/3 递减并重新执行同一次透视裁切，不再错误回退为整图缩放。
+- 基础透视：`Matrix.setPolyToPoly` 四点映射源四边形到矩形，抗锯齿 + 双线性过滤，目标尺寸受上述动态长边上限约束。
 - 姿态融合（`PoseFusion.kt` + `PoseSensorTracker.kt`）：
   - 加速计提供重力方向，用于初始化四元数并在每次采样时把预测重力方向拉向实测方向（比例增益 0.08）；
   - 陀螺仪以 50 Hz 左右积分角速度更新四元数，单帧间隔超过 0.1 s 时忽略以防跳变；
@@ -93,7 +97,7 @@ Lumina Scan 是一款完全离线、开源的 Android 文档扫描应用：用�
   - 黑白：亮度分位拉伸后取 Otsu 全局阈值二值化；
   - 灰度：亮度拉伸后转灰度；
   - 原图：仅做透视校正，不额外增强。
-- 成片以 JPEG 质量 92 写入应用缓存目录；每页将角点（8 个归一化浮点）、滤镜、原图名、成片名、尺寸、时间与置信度写入 JSON 索引。
+- 成片以 JPEG 质量 98 写入应用缓存目录；每页将角点（8 个归一化浮点）、滤镜、原图名、成片名、尺寸、时间与置信度写入 JSON 索引。
 
 ### 4. 实时文稿光圈
 
@@ -208,14 +212,14 @@ APK 输出：`app/build/outputs/apk/release/app-release.apk`。
   - `PoseFusionTest`（8 项）：初始空状态、平放/竖立/前倾/横滚的倾角与重力方向、陀螺仪积分、加速计拉回漂移、异常时间间隔忽略；
   - `SensorRectifierTest`（9 项）：正面拍摄不触发、15°/25°/30°/40° 倾角下由姿态法线 + 单应矩阵恢复 A4 真实长宽比、目标尺寸与最大边限制、焦距提示回退、四个重力方向的 0°/90°/180°/270° 自动摆正、接近平放不旋转、旋转后宽高交换、整幅画面/空姿态安全跳过；
   - `LiveQuadSmootherTest`（5 项）：首次命中、指数平滑、大跳变吸附、短时保持与渐隐过期、重置。
-- 发布包：`LuminaScan-1.3.0-release.apk`，约 111 MB，SHA-256 `9f358843bcdcf56627d068ee6d9e0366647a35e0079adca8669602e0c605e227`。
+- 发布包：`LuminaScan-1.3.1-release.apk`，约 111 MB，SHA-256 `c95de131d3cbd6bea0a001247f3d8f2264472a540ad9042e53cf27f982225746`。
 - 发布包校验：
   - `apksigner verify`：v2 签名有效，证书 `CN=Lumina Scan`；
-  - `aapt2 dump badging`：`com.luminascan.app`、`versionName 1.3.0`、`versionCode 4`、`targetSdk 35`、`minSdk 26`、`native-code: arm64-v8a, armeabi-v7a`；
+  - `aapt2 dump badging`：`com.luminascan.app`、`versionName 1.3.1`、`versionCode 5`、`targetSdk 35`、`minSdk 26`、`native-code: arm64-v8a, armeabi-v7a`；
   - `zipalign -c -P 16 4`：通过（支持 16 KB 页大小）；
   - 权限仅有 `CAMERA`、旧系统 `WRITE_EXTERNAL_STORAGE` 与 `READ_EXTERNAL_STORAGE`（均为 maxSdkVersion=28，后者由 CameraX 合并）与 AndroidX 内部动态接收器权限，无 `INTERNET`。
 - 修复了 1.0.0 首次构建的启动闪退：首页曾将自适应图标 XML（`R.mipmap.ic_launcher`）传给 `painterResource`，现改为独立位图 `R.drawable.ic_brand_mark`。
-- 1.3.0 新增实时文稿光圈与姿态校正；相机页、编辑页与多页批处理均接入姿态参数。
+- 1.3.0 新增实时文稿光圈与姿态校正；1.3.1 修复解码采样导致的分辨率腰斩与成片压缩偏糊问题。
 - 沙箱无 KVM，运行时验证受限；未进行真机相机实拍验证，建议在真机安装后实测拍摄、AI 裁切与导出。
 
 > 真实相机最大分辨率取决于设备厂商的 Camera2 实现；模拟器使用虚拟摄像头，适合验证界面、AI 推理、保存与导出路径，不能代表真机传感器分辨率。
@@ -228,7 +232,7 @@ APK 输出：`app/build/outputs/apk/release/app-release.apk`。
 - 实时光圈依赖预览帧分析，首次打开相机时主模型加载与预览推理会让光圈晚 1–2 秒出现；设备若不支持三用例并发，或预览帧中未检出清晰四边，则保留静态取景框。
 - 角点可自由拖动；若拖成严重凹形或自交，后处理会按质心角度重新排序，成片可能不符合预期，可用“重新识别”恢复。
 - 原图位于 `Android/data/...` 应用专属目录，部分文件管理器访问受限，卸载应用会被删除；长期归档请使用导出。
-- 成片处理长边上限 3200 px（约 270–300 DPI A4），原图仍保留最大分辨率。
+- 成片分辨率为内存感知的动态上限：常见 12 MP 原图保留 4000 px 长边；48 MP 原图在 512 MB 堆设备上约 4000 px、在 768 MB 堆设备上可保留约 8000 px；源图或输出内存不足时会自动降低采样/目标尺寸并重试同一次裁切。
 - 首次使用 AI 裁切时会把 83 MB 的 SA24 模型从 assets 复制到应用私有目录并加载，低端机首次识别可能多等待 1–3 秒；后续调用复用已加载会话。
 - 模型体积较大（主模型 83 MB），APK 约 111 MB；仅打包 `arm64-v8a` 与 `armeabi-v7a`，未包含 x86_64。
 - 无摄像头设备会提示“未找到可用摄像头/无法绑定”，不影响其它页面。

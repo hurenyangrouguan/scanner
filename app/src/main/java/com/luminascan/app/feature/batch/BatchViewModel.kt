@@ -149,8 +149,9 @@ class BatchViewModel(
         onStage: (PrepareStage) -> Unit
     ): ScanPage? {
         val original = ImageStore.originalFile(context, page.originalName)
+        val maxDim = ImageProcessor.maxProcessDim()
         val decoded = withContext(Dispatchers.IO) {
-            ImageStore.decodeOriented(original, ImageProcessor.MAX_PROCESS_DIM)
+            ImageStore.decodeOriented(original, maxDim)
         } ?: return null
         val detection: DocumentDetection
         if (mPrefs.isAutoCropEnabled()) {
@@ -172,12 +173,15 @@ class BatchViewModel(
             var cropped: Bitmap? = null
             try {
                 val cropResult = ImageProcessor.cropPerspectiveWithPose(
-                    decoded, detection.corners, page.toScanPose(), page.focalPx
+                    decoded, detection.corners, page.toScanPose(), page.focalPx, maxDim
                 )
                 cropped = cropResult.bitmap
+                if (!decoded.isRecycled && decoded !== cropped) {
+                    decoded.recycle()
+                }
                 ImageProcessor.applyFilterInPlace(cropped, FilterType.ENHANCE)
                 val target = ImageStore.processedFile(context, processedName)
-                if (ImageStore.saveJpeg(cropped, target, 92)) {
+                if (ImageStore.saveJpeg(cropped, target, ImageProcessor.JPEG_QUALITY)) {
                     BatchRender(cropped.width, cropped.height, cropResult.isPoseCorrected)
                 } else {
                     null

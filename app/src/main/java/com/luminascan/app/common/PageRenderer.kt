@@ -26,14 +26,17 @@ object PageRenderer {
         filter: FilterType
     ): ScanPage? {
         val original = ImageStore.originalFile(context, page.originalName)
-        val decoded = ImageStore.decodeOriented(original, ImageProcessor.MAX_PROCESS_DIM)
+        val maxDim = ImageProcessor.maxProcessDim()
+        val decoded = ImageStore.decodeOriented(original, maxDim)
         if (decoded == null) {
             LogUtil.e(TAG, "成片渲染失败，原图不可读: ${page.originalName}")
             return null
         }
         var cropped: Bitmap? = null
         return try {
-            val cropResult = ImageProcessor.cropPerspectiveWithPose(decoded, cornersFlat, page.toScanPose(), page.focalPx)
+            val cropResult = ImageProcessor.cropPerspectiveWithPose(
+                decoded, cornersFlat, page.toScanPose(), page.focalPx, maxDim
+            )
             cropped = cropResult.bitmap
             if (cropped !== decoded) {
                 decoded.recycle()
@@ -41,7 +44,7 @@ object PageRenderer {
             ImageProcessor.applyFilterInPlace(cropped, filter)
             val processedName = page.processedName ?: ImageStore.processedNameFor(page.id)
             val target = ImageStore.processedFile(context, processedName)
-            if (!ImageStore.saveJpeg(cropped, target, 92)) {
+            if (!ImageStore.saveJpeg(cropped, target, ImageProcessor.JPEG_QUALITY)) {
                 return null
             }
             val canonicalCorners = QuadGeometry.toFlat(

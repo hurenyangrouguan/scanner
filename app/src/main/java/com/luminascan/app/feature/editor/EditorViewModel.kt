@@ -272,10 +272,11 @@ class EditorViewModel(
         }
         viewModelScope.launch {
             val app = getApplication<Application>()
+            val maxDim = ImageProcessor.maxProcessDim()
             val decoded = withContext(Dispatchers.IO) {
                 ImageStore.decodeOriented(
                     ImageStore.originalFile(app, page.originalName),
-                    ImageProcessor.MAX_PROCESS_DIM
+                    maxDim
                 )
             }
             if (decoded == null) {
@@ -306,7 +307,8 @@ class EditorViewModel(
             }
             val processedName = page.processedName ?: ImageStore.processedNameFor(page.id)
             val outcome = renderAndSave(
-                decoded, detection.corners, FilterType.ENHANCE, processedName, page.toScanPose(), page.focalPx
+                decoded, detection.corners, FilterType.ENHANCE, processedName,
+                page.toScanPose(), page.focalPx, maxDim
             )
             if (outcome == null) {
                 mUiState.update {
@@ -378,6 +380,7 @@ class EditorViewModel(
         mRenderJob?.cancel()
         mUiState.update { it.copy(isRendering = true) }
         val app = getApplication<Application>()
+        val maxDim = ImageProcessor.maxProcessDim()
         mRenderJob = viewModelScope.launch {
             try {
                 val processedName = page.processedName ?: ImageStore.processedNameFor(page.id)
@@ -385,10 +388,10 @@ class EditorViewModel(
                     val source = withContext(Dispatchers.IO) {
                         ImageStore.decodeOriented(
                             ImageStore.originalFile(app, page.originalName),
-                            ImageProcessor.MAX_PROCESS_DIM
+                            maxDim
                         )
                     } ?: throw IOException("原图读取失败: ${page.originalName}")
-                    renderAndSave(source, corners, filter, processedName, page.toScanPose(), page.focalPx)
+                    renderAndSave(source, corners, filter, processedName, page.toScanPose(), page.focalPx, maxDim)
                 } ?: throw IOException("成片保存失败: $processedName")
                 if (generation != mRenderGeneration) {
                     return@launch
@@ -444,17 +447,23 @@ class EditorViewModel(
         filter: FilterType,
         processedName: String,
         pose: ScanPose?,
-        focalPx: Float
+        focalPx: Float,
+        maxDim: Int
     ): RenderOutcome? {
         return withContext(Dispatchers.IO) {
             val app = getApplication<Application>()
             var cropped: Bitmap? = null
             try {
-                val cropResult = ImageProcessor.cropPerspectiveWithPose(source, cornersFlat, pose, focalPx)
+                val cropResult = ImageProcessor.cropPerspectiveWithPose(
+                    source, cornersFlat, pose, focalPx, maxDim
+                )
                 cropped = cropResult.bitmap
+                if (!source.isRecycled && source !== cropped) {
+                    source.recycle()
+                }
                 ImageProcessor.applyFilterInPlace(cropped, filter)
                 val target = ImageStore.processedFile(app, processedName)
-                if (!ImageStore.saveJpeg(cropped, target, 92)) {
+                if (!ImageStore.saveJpeg(cropped, target, ImageProcessor.JPEG_QUALITY)) {
                     null
                 } else {
                     RenderOutcome(cropped.width, cropped.height, cropResult.isPoseCorrected)
