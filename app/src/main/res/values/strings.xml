@@ -61,6 +61,7 @@
     <string name="camera_pose_tilted">姿态 %1$d° · 建议放平手机</string>
     <string name="camera_pose_far">姿态 %1$d° · 请正对文稿</string>
     <string name="camera_pose_unavailable">姿态传感器不可用</string>
+    <string name="camera_pose_reading">正在读取姿态…</string>
     <string name="editor_pose_badge">姿态校正 · 倾斜 %1$d°</string>
     <string name="settings_pose_title">陀螺仪 + 加速计姿态校正</string>
     <string name="settings_pose_desc">实时估计手机相对文稿的倾角，自动补偿透视比例与页面方向，文字和图片一并校正</string>

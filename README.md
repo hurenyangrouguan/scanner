@@ -208,7 +208,7 @@ APK 输出：`app/build/outputs/apk/release/app-release.apk`。
   - `PoseFusionTest`（8 项）：初始空状态、平放/竖立/前倾/横滚的倾角与重力方向、陀螺仪积分、加速计拉回漂移、异常时间间隔忽略；
   - `SensorRectifierTest`（9 项）：正面拍摄不触发、15°/25°/30°/40° 倾角下由姿态法线 + 单应矩阵恢复 A4 真实长宽比、目标尺寸与最大边限制、焦距提示回退、四个重力方向的 0°/90°/180°/270° 自动摆正、接近平放不旋转、旋转后宽高交换、整幅画面/空姿态安全跳过；
   - `LiveQuadSmootherTest`（5 项）：首次命中、指数平滑、大跳变吸附、短时保持与渐隐过期、重置。
-- 发布包：`LuminaScan-1.3.0-release.apk`，约 111 MB，SHA-256 `262193118b55d0b94eba1cfc31918bc2d50425f2a4ede973f8f56a3720040221`。
+- 发布包：`LuminaScan-1.3.0-release.apk`，约 111 MB，SHA-256 `9f358843bcdcf56627d068ee6d9e0366647a35e0079adca8669602e0c605e227`。
 - 发布包校验：
   - `apksigner verify`：v2 签名有效，证书 `CN=Lumina Scan`；
   - `aapt2 dump badging`：`com.luminascan.app`、`versionName 1.3.0`、`versionCode 4`、`targetSdk 35`、`minSdk 26`、`native-code: arm64-v8a, armeabi-v7a`；

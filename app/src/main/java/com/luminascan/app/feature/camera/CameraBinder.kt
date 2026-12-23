@@ -138,6 +138,24 @@ object CameraBinder {
             provider.unbindAll()
             val camera = provider.bindToLifecycle(lifecycleOwner, selector, preview, imageCapture, analysis)
             val actual = imageCapture.resolutionInfo?.resolution ?: maxJpeg
+            if (maxJpeg != null && actual != null &&
+                actual.width.toLong() * actual.height.toLong() <
+                maxJpeg.width.toLong() * maxJpeg.height.toLong()
+            ) {
+                LogUtil.w(
+                    TAG,
+                    "三用例降低了拍照分辨率，回退双用例: 实际=${actual.width}x${actual.height}, " +
+                        "最大=${maxJpeg.width}x${maxJpeg.height}"
+                )
+                provider.unbindAll()
+                try {
+                    analysis.clearAnalyzer()
+                } catch (clearError: IllegalStateException) {
+                    LogUtil.w(TAG, "清理预览分析器失败: ${clearError.message}")
+                }
+                executor.shutdown()
+                return AnalysisAttempt(null, null)
+            }
             val focal = focalLengthPx(provider, selector, actual ?: target)
             LogUtil.i(
                 TAG,

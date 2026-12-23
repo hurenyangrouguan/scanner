@@ -1428,6 +1428,7 @@ private fun LiveDocumentRingOverlay(
 @Composable
 private fun SensorPoseChip(tracker: PoseSensorTracker, modifier: Modifier = Modifier) {
     val pose: PoseSnapshot? by tracker.pose.collectAsStateWithLifecycle()
+    val isSupported = tracker.isAvailable
     val isAvailable = pose?.isValid == true
     val tilt = if (isAvailable) pose?.tiltDeg ?: 0f else 0f
     val upX = if (isAvailable) pose?.upX ?: 0f else 0f
@@ -1441,6 +1442,7 @@ private fun SensorPoseChip(tracker: PoseSensorTracker, modifier: Modifier = Modi
         else -> Color(0xFFFFD27A)
     }
     val label = when {
+        !isAvailable && isSupported -> stringResource(R.string.camera_pose_reading)
         !isAvailable -> stringResource(R.string.camera_pose_unavailable)
         isAligned -> stringResource(R.string.camera_pose_aligned, tilt.roundToInt())
         isFar -> stringResource(R.string.camera_pose_far, tilt.coerceAtMost(180f).roundToInt())
