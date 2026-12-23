@@ -147,12 +147,12 @@
     <string name="settings_auto_crop_title">拍摄后自动 AI 裁切</string>
     <string name="settings_auto_crop_desc">关闭后保留整幅画面，可在编辑页手动重新识别</string>
     <string name="settings_model_title">端侧 AI 引擎</string>
-    <string name="settings_model_name">DocQuadNet-256</string>
-    <string name="settings_model_desc">MobileNetV3 + FPN · 256×256 输入 · 角点热图 + 页面掩码双分支</string>
+    <string name="settings_model_name">DocAligner SA24</string>
+    <string name="settings_model_desc">FastViT-SA24 主模型 + LC100 辅助 · 256×256 四角热图 · 多光照增强级联</string>
     <string name="settings_model_badge">ONNX Runtime · 完全离线</string>
     <string name="settings_license_title">开源许可</string>
     <string name="settings_license_app">Lumina Scan 应用代码 · GPL-3.0</string>
-    <string name="settings_license_model">DocQuadNet-256 模型 · Apache-2.0（MakeACopy / HLab）</string>
+    <string name="settings_license_model">DocAligner 模型 · Apache-2.0（DocsaidLab）</string>
     <string name="settings_license_ort">ONNX Runtime · MIT</string>
     <string name="settings_license_font">Manrope 字体 · SIL OFL 1.1</string>
     <string name="settings_license_compose">Jetpack Compose / CameraX / Coil · Apache-2.0</string>

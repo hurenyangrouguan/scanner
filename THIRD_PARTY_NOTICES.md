@@ -15,8 +15,9 @@ Lumina Scan 应用代码以 **GPL-3.0** 发布（见根目录 `LICENSE`）。随
 | ONNX Runtime Android | 1.20.0 | MIT | 端侧模型推理，© Microsoft Corporation；许可全文见 `app/src/main/assets/licenses/ONNXRUNTIME_MIT.txt` |
 | Kotlin / kotlinx.coroutines | 2.0.21 / 1.9.0 | Apache-2.0 | 语言与协程 |
 | Manrope 字体 | Variable（OFL） | SIL OFL 1.1 | 品牌拉丁字体，© The Manrope Project Authors；许可全文见 `app/src/main/assets/licenses/MANROPE_OFL.txt` |
-| DocQuadNet-256 模型（EntropIA v4 权重） | SHA-256 `700b533e…5ef9021` | Apache-2.0 | 文档四角检测模型，MakeACopy contributors / HLab；许可见 `app/src/main/assets/licenses/APACHE-2.0.txt`，说明见 `DOCQUADNET_NOTICE.txt` |
-| DocQuadNet 后处理算法（Kotlin 改写） | — | Apache-2.0 | 由 MakeACopy 的 `DocQuadPostprocessor.java` 改写，原版权 © 2026 Christian Kierdorf，修改 © 2026 Lumina Scan contributors |
+| DocAligner FastViT-SA24 模型（heatmap_reg，FP32） | 83,084,930 字节，SHA-256 `7f9f5a89…928695bc` | Apache-2.0 | 主文档角点检测模型，© DocsaidLab；许可见 `app/src/main/assets/licenses/APACHE-2.0.txt`，说明见 `DOCALIGNER_NOTICE.txt` |
+| DocAligner LC100 模型（heatmap_reg，FP32） | 4,767,987 字节，SHA-256 `f4117b78…5e79594e` | Apache-2.0 | 辅助角点检测模型（困难光照/倾斜场景兜底），© DocsaidLab；同上 |
+| DocAligner 后处理思路 | — | Apache-2.0 | 参考 DocAligner 官方 ONNX 示例的热图阈值 + 质心解码流程，以 Kotlin 重新实现（`DocAlignerPostprocessor.kt`、`AlignerPreprocess.kt`），修改 © 2026 Lumina Scan contributors |
 
 > 构建工具（Gradle、Android Gradle Plugin、Kotlin Gradle Plugin）仅用于编译，不随 APK 分发。
 > 应用不申请 `INTERNET` 权限，未集成广告、统计或云端 SDK。

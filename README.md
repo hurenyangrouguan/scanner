@@ -1,9 +1,9 @@
 # Lumina Scan · 液态玻璃 AI 文档扫描器
 
-Lumina Scan 是一款完全离线、开源的 Android 文档扫描应用：用摄像头最大分辨率拍摄纸质文档，由端侧 AI 模型 DocQuadNet-256 自动识别纸张四边，完成透视裁切与画质增强，并以 A4 PDF 或逐页 JPG 导出到 `Download/scanner`。界面采用自研的液态玻璃设计语言：流动极光背景、半透明玻璃卡片、镜面高光、细描边与柔和投影。
+Lumina Scan 是一款完全离线、开源的 Android 文档扫描应用：用摄像头最大分辨率拍摄纸质文档，由端侧 AI 模型 DocAligner（FastViT-SA24 主模型 + LC100 辅助模型）自动识别纸张四边，完成透视裁切与画质增强，并以 A4 PDF 或逐页 JPG 导出到 `Download/scanner`。界面采用自研的液态玻璃设计语言：流动极光背景、半透明玻璃卡片、镜面高光、细描边与柔和投影。
 
 - 包名：`com.luminascan.app`
-- 版本：`1.1.0`（versionCode 2）
+- 版本：`1.2.0`（versionCode 3）
 - 系统要求：Android 8.0+（minSdk 26），targetSdk / compileSdk 35
 - 应用代码许可：GPL-3.0，见 [LICENSE](LICENSE)
 - 第三方组件与模型：见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
@@ -16,7 +16,7 @@ Lumina Scan 是一款完全离线、开源的 Android 文档扫描应用：用�
 | 需求 | 实现 |
 | --- | --- |
 | 最大分辨率拍摄 | 通过 Camera2 读取传感器支持的最大 JPEG 尺寸，作为 CameraX `ImageCapture` 目标分辨率；`CAPTURE_MODE_MAXIMIZE_QUALITY` + JPEG 质量 100；顶部实时显示实际选中的分辨率。 |
-| AI 自动矩形裁切 | 端侧 ONNX Runtime 运行 DocQuadNet-256（13.3 MB，随 APK 打包）；预测四角与页面掩码，透视校正为平整成片；低置信度时安全回退为整幅画面。 |
+| AI 自动矩形裁切 | 端侧 ONNX Runtime 运行 DocAligner FastViT-SA24（主模型，83 MB）+ LC100（辅助，4.8 MB），随 APK 打包；四角热图 + 阈值连通域质心 + 几何校验；低光/逆光/阴影场景自动切换亮度均衡与局部光照归一化变体；全部未命中时回退整幅画面。 |
 | 液态玻璃 UI | 自研极光背景、玻璃卡片、玻璃胶囊按钮、玻璃分段器、玻璃滤镜卡、底部弹层与弹窗；主视觉为 Canvas 绘制的叠页与流动扫描光束。 |
 | 导出 PDF / 图片 | 单页或图库多选批量导出；PDF 为多页 A4 版式，图片为逐页 JPG；统一写入 `Download/scanner`，目录不存在时自动创建。 |
 | 原图留存 | 相机拍摄的原始 JPEG 直接保存到应用专属目录，保持全分辨率，不因裁切或滤镜而改写。 |
@@ -51,15 +51,23 @@ Lumina Scan 是一款完全离线、开源的 Android 文档扫描应用：用�
 
 ### 2. 端侧 AI 与后处理
 
-- 模型：MakeACopy 集成的 DocQuadNet-256 · EntropIA v4（Apache-2.0，13,317,188 字节，SHA-256 `700b533e…5ef9021`）。
-- 输入：按宽高比缩放并居中粘贴到 256×256 黑色画布（letterbox），RGB 归一化到 `[0,1]`，布局 NCHW。
-- 输出：`corner_heatmaps [1,4,64,64]` 与 `mask_logits [1,1,64,64]`。
-- 后处理（`DocQuadPostprocessor.kt`，改写自 MakeACopy）：
-  1. 对每个角点热图取 argmax，再用 5×5 二次抛物面拟合得到亚像素峰值；
-  2. 对页面掩码（`sigmoid(logit) > 0.5`）做 PCA，沿主轴投影极值得到备选四边形；
-  3. 使用越界、自交、凸性、最小边长、边长比等几何惩罚，以及角点与掩码一致性检查，在角点分支与掩码分支之间择优；
-  4. 置信度门槛：`mask` 分支不低于 0.24，`corners` 分支不低于 0.42；几何不合理或置信度不足时回退整幅画面；
-  5. 通过 letterbox 的缩放与偏移把 256 空间坐标映射回原图并归一化，顺序为左上、右上、右下、左下。
+- 主模型：DocAligner **FastViT-SA24** heatmap_reg（Apache-2.0，83,084,930 字节，SHA-256 `7f9f5a89…28695bc`，SmartDoc 2015 JI 0.9937）。
+- 辅助模型：DocAligner **LC100** heatmap_reg（Apache-2.0，4,767,987 字节，SHA-256 `f4117b78…79594e`，JI 0.9892），在主模型不确定时兜底。
+- 输入：原图直接双线性缩放到 256×256，BGR 通道顺序、归一化到 `[0,1]`、NCHW。
+- 输出：`heatmap [1,4,128,128]`，四个角点通道的 sigmoid 概率图。
+- 解码（`DocAlignerPostprocessor.kt`）：
+  1. 每个通道取峰值，四通道峰值的最小值作为置信度；任一通道峰值低于 0.30 则本次推理无效；
+  2. 以峰值所在格子为种子，在 128×128 网格上做 8 邻域连通域搜索；
+  3. 对连通域内概率平方加权质心（亚像素），映射到 `[0,1]` 并规范化为左上、右上、右下、左下；
+  4. 凸性、面积（2%–99.5%）、边长与越界校验，失败则视为未检出。
+- 多增强级联（`DocumentDetector.kt` + `AlignerPreprocess.kt`）：
+  1. SA24 先跑原图；置信度 ≥ 0.72 直接采用；
+  2. 否则依次计算亮度直方图均衡（`lumaEqualize`）与局部光照归一化（25×25 均值除法 + 自动对比度，`localNormalize`），取 SA24 置信度最高者；
+  3. SA24 均不可用时，LC100 在均衡、原图、局部归一化、自动对比度四个变体上各跑一次，取置信度最高且 ≥ 0.45 的结果；
+  4. 全部失败则回退整幅画面，绝不输出低置信度乱裁。
+- 离线基准（与 Android 实现同算法的 Python 复刻，测试样张不随 APK 分发）：
+  - 16 张多背景合成挑战集（木纹/格纹/布料/蓝夹、回执与报告、阴影/偏色/干扰物）：0 失败，平均角点误差 3.4 px，平均 IoU 0.9893；
+  - 39 张真实困难样张（低光、逆光、杂乱、倾斜）：有效检出 34/39；旧版 DocQuadNet-256 高置信度仅约 17/39，且多处明显错裁。
 
 ### 3. 透视校正与滤镜
 
@@ -105,14 +113,15 @@ LuminaScan/
 │       ├── main/
 │       │   ├── AndroidManifest.xml      # CAMERA + 旧系统写存储权限；无 INTERNET
 │       │   ├── assets/
-│       │   │   ├── docquadnet256.onnx   # DocQuadNet-256 EntropIA v4（Apache-2.0）
+│       │   │   ├── docaligner_sa24.onnx  # DocAligner FastViT-SA24 主模型（Apache-2.0，83 MB）
+│       │   │   ├── docaligner_lc100.onnx # DocAligner LC100 辅助模型（Apache-2.0，4.8 MB）
 │       │   │   └── licenses/            # 模型、依赖与字体许可
 │       │   ├── java/com/luminascan/app/
 │       │   │   ├── LuminaApp.kt / MainActivity.kt
 │       │   │   ├── base/LogUtil.kt
 │       │   │   ├── common/              # AppPrefs、QuadGeometry、ImageStore、ImageProcessor、PageRenderer
 │       │   │   ├── database/            # ScanPage、LibraryStore、ScanRepository
-│       │   │   ├── ml/                  # DocQuadModel、DocQuadPostprocessor、DocumentDetector
+│       │   │   ├── ml/                  # DocAlignerModel、DocAlignerPostprocessor、AlignerPreprocess、DocumentDetector
 │       │   │   ├── feature/
 │       │   │   │   ├── home/            # HomeScreen、HomeViewModel
 │       │   │   │   ├── camera/          # CameraScreen、CameraViewModel、CameraBinder
@@ -142,7 +151,7 @@ LuminaScan/
 export JAVA_HOME=/path/to/jdk17
 export ANDROID_HOME=/path/to/android-sdk
 
-# 单元测试（19 个用例）
+# 单元测试（25 个用例）
 ./gradlew :app:testDebugUnitTest
 
 # Debug APK
@@ -169,14 +178,16 @@ APK 输出：`app/build/outputs/apk/release/app-release.apk`。
 
 ## 测试与验证
 
-- JVM 单元测试 `19/19` 通过：
-  - `QuadGeometryTest`（10 项）：角点规范化与凸性、面积、边长、归一化合理性、裁切目标尺寸；
-  - `DocQuadPostprocessorTest`（9 项）：真实模型输出黄金样例（合成文档照片，四角偏差 < 3.5% 画面）、空白图回退、仅掩码矩形重建、5×5 二次峰拟合、置信度、几何惩罚、letterbox 映射。
+- JVM 单元测试 `25/25` 通过：
+  - `QuadGeometryTest`（11 项）：角点规范化与凸性、面积、边长、归一化合理性、裁切目标尺寸；
+  - `DocAlignerPostprocessorTest`（7 项）：真实模型输出黄金热图（四角误差 < 0.008 归一化单位）、高斯峰解码、峰值连通域选择、弱峰/空白回退、置信度取最小值、退化四边形拒绝、通道乱序规范化；
+  - `AlignerPreprocessTest`（7 项）：自动对比度、亮度直方图均衡、局部光照归一化、边界反射、BGR 平面写入、非法尺寸拒绝，以及与 Python 参考实现逐像素比对的预处理黄金向量（最大偏差 ≤ 1 灰阶）。
+- 发布包：`LuminaScan-1.2.0-release.apk`，约 111 MB，SHA-256 `68fd2f5baf0a897d58b6ca718470dfa81cfed5f35061442c7f7c27d55b19f6ee`。
 - 发布包校验：
-  - `apksigner verify`：v2 签名有效；
-  - `aapt2 dump badging`：`com.luminascan.app`、`versionName 1.1.0`、`versionCode 2`、`targetSdk 35`、`minSdk 26`、`native-code: arm64-v8a, armeabi-v7a, x86_64`；
+  - `apksigner verify`：v2 签名有效，证书 `CN=Lumina Scan`；
+  - `aapt2 dump badging`：`com.luminascan.app`、`versionName 1.2.0`、`versionCode 3`、`targetSdk 35`、`minSdk 26`、`native-code: arm64-v8a, armeabi-v7a`；
   - `zipalign -c -P 16 4`：通过（支持 16 KB 页大小）；
-  - 权限仅有 `CAMERA`、旧系统 `WRITE_EXTERNAL_STORAGE (maxSdkVersion=28)` 与 AndroidX 内部动态接收器权限，无 `INTERNET`。
+  - 权限仅有 `CAMERA`、旧系统 `WRITE_EXTERNAL_STORAGE` 与 `READ_EXTERNAL_STORAGE`（均为 maxSdkVersion=28，后者由 CameraX 合并）与 AndroidX 内部动态接收器权限，无 `INTERNET`。
 - 修复了 1.0.0 首次构建的启动闪退：首页曾将自适应图标 XML（`R.mipmap.ic_launcher`）传给 `painterResource`，现改为独立位图 `R.drawable.ic_brand_mark`。
 - 沙箱无 KVM，运行时验证受限；未进行真机相机实拍验证，建议在真机安装后实测拍摄、AI 裁切与导出。
 
@@ -189,11 +200,12 @@ APK 输出：`app/build/outputs/apk/release/app-release.apk`。
 - 角点可自由拖动；若拖成严重凹形或自交，后处理会按质心角度重新排序，成片可能不符合预期，可用“重新识别”恢复。
 - 原图位于 `Android/data/...` 应用专属目录，部分文件管理器访问受限，卸载应用会被删除；长期归档请使用导出。
 - 成片处理长边上限 3200 px（约 270–300 DPI A4），原图仍保留最大分辨率。
+- 首次使用 AI 裁切时会把 83 MB 的 SA24 模型从 assets 复制到应用私有目录并加载，低端机首次识别可能多等待 1–3 秒；后续调用复用已加载会话。
+- 模型体积较大（主模型 83 MB），APK 约 111 MB；仅打包 `arm64-v8a` 与 `armeabi-v7a`，未包含 x86_64。
 - 无摄像头设备会提示“未找到可用摄像头/无法绑定”，不影响其它页面。
 
 ## 致谢与许可
 
-- 感谢 MakeACopy、HLab 与 DocQuadNet-256 作者公开模型与后处理代码（Apache-2.0）。
-- 感谢 ONNX Runtime、Jetpack Compose、CameraX、Coil、Manrope 等开源项目。
+- 感谢 DocsaidLab 开源 DocAligner 模型与推理示例（Apache-2.0）；感谢 ONNX Runtime、Jetpack Compose、CameraX、Coil、Manrope 等开源项目。
 
 应用代码：GPL-3.0，© 2026 Lumina Scan contributors。模型与第三方组件保留各自许可，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

@@ -1,0 +1,34 @@
+DocAligner — Document Corner Detection Models
+================================================
+
+Models bundled with Lumina Scan (redistributed unmodified):
+  app/src/main/assets/docaligner_sa24.onnx   (FastViT SA24 heatmap_reg, FP32)
+    SHA-256: 7f9f5a8935b2eb22b3ee0245d34996063f54562df390d34714af2d76928695bc
+    83,084,930 bytes
+  app/src/main/assets/docaligner_lc100.onnx  (LCNet100 heatmap_reg, FP32)
+    SHA-256: f4117b786e3a18470f3865c93f3c2bd69d9b998edd60f385574a5c665e79594e
+    4,767,987 bytes
+
+Source:
+  DocAligner · DocsaidLab — https://github.com/DocsaidLab/DocAligner
+  Model catalog and downloads — https://docsaid.org/en/models/docaligner
+  License — Apache License, Version 2.0 (see APACHE-2.0.txt in this directory)
+
+Copyright:
+  DocAligner project, DocsaidLab (Ze Yuan and contributors).
+
+Input / output contract used by DocAligner heatmap_reg variants:
+  Input:  img [batch, 3, 256, 256], float32, BGR channel order, values in [0, 1],
+          image resized directly to 256 x 256 without letterboxing.
+  Output: heatmap [batch, 4, 128, 128], float32, sigmoid probabilities for the
+          four document corners (top-left, top-right, bottom-right, bottom-left).
+
+Lumina Scan decodes each channel by thresholding at 0.30, taking the 8-connected
+component that contains the channel peak, and computing a probability-squared
+weighted centroid. Peak minima across the four channels are used as confidence.
+
+License notes:
+  DocAligner code and official model weights are published under Apache-2.0,
+  including commercial use. Training datasets retain their original terms.
+  The models are redistributed unmodified; the Lumina Scan application as a
+  whole is distributed under GPL-3.0.

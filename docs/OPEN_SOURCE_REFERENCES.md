@@ -6,13 +6,16 @@
 
 | 项目 | 许可 | 借鉴内容 | 与本项目的关系 |
 | --- | --- | --- | --- |
-| [MakeACopy](https://github.com/egdels/makeacopy) | Apache-2.0 | **DocQuadNet-256** 文档角点模型、256×256 黑色 letterbox 预处理、角点热图 5×5 二次峰细化、页面掩码 PCA 四边形、`choosePath` 双分支择优与几何惩罚。 | 直接采用其集成的 EntropIA v4 ONNX 模型（未修改），并将 `DocQuadPostprocessor.java` 的关键逻辑改写为 Kotlin（`DocQuadPostprocessor.kt`），已保留 Apache-2.0 归属声明。 |
+| [DocAligner（DocsaidLab）](https://github.com/DocsaidLab/DocAligner) | Apache-2.0 | **FastViT-SA24** 与 **LC100** 文档四角热图模型、256×256 BGR 输入、128×128 四通道角点热图、阈值 0.3 的连通域质心解码；公开评测 SmartDoc 2015 JI：FastViT-SA24 0.9937、LC100 0.9892。 | **v1.2.0 起的主 AI 模型**。两个 ONNX 权重原样打包（SHA-256 见模型说明），解码、几何校验与多光照增强级联由本项目以 Kotlin 重新实现（`DocAlignerPostprocessor.kt`、`AlignerPreprocess.kt`、`DocumentDetector.kt`）。 |
+| [MakeACopy](https://github.com/egdels/makeacopy) | Apache-2.0 | **DocQuadNet-256** 文档角点模型与后处理（v1.0–v1.1 使用）。 | v1.2.0 起已由 DocAligner 取代并移除；历史实现可在 Git 记录中查看。 |
 | [DocScanner](https://github.com/Mahbodbe/doc-scanner) | 开源（以仓库为准） | 拍摄 → 滤镜 → 多页导出 PDF/图片的流程；滤镜胶囊；导出到 `Download/<应用名>` 的目录约定。 | 仅借鉴交互与产品流程。 |
 | [scanimage](https://github.com/arizu-id/scanimage) | 开源（以仓库为准） | 四角可拖动裁切、透视拉直、自动增强/黑白纸张效果；使用 MediaStore 兼容分区存储。 | 仅借鉴交互与滤镜方向，裁切蒙层与滤镜为自研实现。 |
 | [ClearScan](https://github.com/SuiYueMengHen/ClearScan) | 开源（以仓库为准） | 本地优先（离线）扫描工作流；实时取景框引导；低置信度回退以避免错误裁切。 | 仅借鉴流程与回退策略。 |
 | [Smart Scan](https://github.com/ste030/smart-scan) | MIT | 圆角角点手柄、批量选择与 PDF/JPEG 导出、应用专属原图留存。 | 仅借鉴交互思路。 |
 
-> 说明：`DocQuadNet-256` 由 MakeACopy 社区训练/集成，EntropIA v4 权重由 HLab 微调，模型主页为 <https://huggingface.co/agusnieto77/docquadnet-256-entropia>，许可 Apache-2.0。
+> 说明：DocAligner 由 DocsaidLab 开源（Apache-2.0），模型目录与离线推理示例见 <https://docsaid.org/en/models/docaligner>；本项目仅借鉴其官方预处理/质心解码流程，并在其上增加低光增强变体与 LC100 级联策略。
+>
+> 调研过的其他候选：CamScan 的 YOLO26 角点姿态模型（仓库未声明许可证，未采用）、ML Kit Document Scanner（闭源且依赖 Play 服务，未采用）、DocTr / DocTr++（需要较重运行时，未采用）。
 
 ## 液态玻璃 UI
 

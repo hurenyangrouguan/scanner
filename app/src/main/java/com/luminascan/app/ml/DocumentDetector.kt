@@ -3,9 +3,10 @@ package com.luminascan.app.ml
 import ai.onnxruntime.OrtException
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
 import com.luminascan.app.base.LogUtil
-import com.luminascan.app.common.ImageSize
-import com.luminascan.app.common.Pt
 import com.luminascan.app.common.QuadGeometry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -23,22 +24,22 @@ data class DocumentDetection(
     val isAiUsed: Boolean,
     val isFallback: Boolean,
     val source: String,
-    val maskCells: Int,
     val fallbackMessage: String? = null
 )
 
 /**
- * 文档角点检测入口，低置信度时回退为整幅画面。
+ * 文档四角检测入口：DocAligner FastViT-SA24 主模型，LC100 辅助模型，未命中时回退整幅画面。
  *
  * @author AI-Generated
  */
 object DocumentDetector {
 
     private const val TAG = "DocumentDetector"
-    private const val MIN_CONFIDENCE_CORNERS = 0.42
-    private const val MIN_CONFIDENCE_MASK = 0.24
-    private const val MIN_AREA = 0.06
-    private const val MAX_AREA = 0.985
+    private const val SA_ACCEPT_CONFIDENCE = 0.72f
+    private const val SA_MIN_CONFIDENCE = 0.30f
+    private const val LC_ACCEPT_CONFIDENCE = 0.45f
+    private const val MODEL_SIZE = 256
+    private const val RESULT_FALLBACK = "fallback"
 
     fun fullFrameDetection(confidence: Float = 0f, message: String? = null): DocumentDetection {
         return DocumentDetection(
@@ -46,23 +47,23 @@ object DocumentDetector {
             confidence = confidence,
             isAiUsed = false,
             isFallback = true,
-            source = DocQuadPostprocessor.RESULT_SOURCE_FALLBACK,
-            maskCells = 0,
+            source = RESULT_FALLBACK,
             fallbackMessage = message
         )
     }
 
     suspend fun detect(context: Context, bitmap: Bitmap): DocumentDetection {
-        val size = ImageSize(bitmap.width, bitmap.height)
         return try {
-            withContext(Dispatchers.Default) {
-                detectBlocking(context, bitmap, size)
-            }
+            val base = withContext(Dispatchers.Default) { resizeTo256(bitmap) }
+            withContext(Dispatchers.Default) { runCascade(context, base) }
         } catch (e: OrtException) {
             LogUtil.e(TAG, "端侧模型推理失败", e)
             fullFrameDetection(0f, "AI 推理失败，已保留整幅画面")
         } catch (e: IOException) {
             LogUtil.e(TAG, "读取模型资源失败", e)
+            fullFrameDetection(0f, "模型资源读取失败，已保留整幅画面")
+        } catch (e: SecurityException) {
+            LogUtil.e(TAG, "模型资源访问被拒绝", e)
             fullFrameDetection(0f, "模型资源读取失败，已保留整幅画面")
         } catch (e: IllegalStateException) {
             LogUtil.e(TAG, "模型输出异常", e)
@@ -76,51 +77,109 @@ object DocumentDetector {
         }
     }
 
-    private suspend fun detectBlocking(
-        context: Context,
-        bitmap: Bitmap,
-        size: ImageSize
-    ): DocumentDetection {
-        val output = DocQuadModel.getInstance(context).detect(bitmap)
-        val raw = DocQuadPostprocessor.postprocess(output.cornerHeatmaps, output.maskLogits)
-        val quad256 = raw.quad256
-            ?: return fallbackWithConfidence(raw.minPeakProb.toFloat(), "未识别到清晰文档，已保留整幅画面")
-        val normalized = DocQuadPostprocessor.mapToNormalized(
-            quad256 = quad256,
-            srcWidth = size.width,
-            srcHeight = size.height,
-            scale = output.scale,
-            offsetX = output.offsetX,
-            offsetY = output.offsetY
-        )
-        val confidence = raw.minPeakProb.toFloat()
-        val minConfidence = if (raw.source == DocQuadPostprocessor.RESULT_SOURCE_MASK) {
-            MIN_CONFIDENCE_MASK
-        } else {
-            MIN_CONFIDENCE_CORNERS
+    private fun resizeTo256(src: Bitmap): IntArray {
+        val resized = Bitmap.createBitmap(MODEL_SIZE, MODEL_SIZE, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(resized)
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+            canvas.drawBitmap(src, null, Rect(0, 0, MODEL_SIZE, MODEL_SIZE), paint)
+            val pixels = IntArray(AlignerPreprocess.PIXELS)
+            resized.getPixels(pixels, 0, MODEL_SIZE, 0, 0, MODEL_SIZE, MODEL_SIZE)
+            return pixels
+        } finally {
+            if (!resized.isRecycled) {
+                resized.recycle()
+            }
         }
-        if (confidence < minConfidence || !QuadGeometry.isPlausibleNormalized(normalized, MIN_AREA, MAX_AREA)) {
-            LogUtil.i(
-                TAG,
-                "检测结果未通过校验: source=${raw.source}, confidence=$confidence, area=${QuadGeometry.area(normalized)}"
-            )
-            return fallbackWithConfidence(confidence, "未识别到清晰文档，已保留整幅画面")
+    }
+
+    private suspend fun runCascade(context: Context, base: IntArray): DocumentDetection {
+        val model = DocAlignerModel.getInstance(context)
+        val cache = VariantCache(base)
+        val saCandidates = ArrayList<ScoredCandidate?>(3)
+        saCandidates.add(evaluate(model, AlignerModel.SA24, "raw", base))
+        if (bestConfidence(saCandidates) < SA_ACCEPT_CONFIDENCE) {
+            saCandidates.add(evaluate(model, AlignerModel.SA24, "eq", cache.equalized()))
+            if (bestConfidence(saCandidates) < SA_ACCEPT_CONFIDENCE) {
+                saCandidates.add(evaluate(model, AlignerModel.SA24, "loc", cache.localNormalized()))
+            }
         }
-        LogUtil.i(
-            TAG,
-            "检测成功: source=${raw.source}, confidence=$confidence, area=${QuadGeometry.area(normalized)}"
+        val bestSa = saCandidates.filterNotNull().maxByOrNull { it.confidence }
+        if (bestSa != null && bestSa.confidence >= SA_MIN_CONFIDENCE) {
+            LogUtil.i(TAG, "主模型命中: source=${bestSa.source}, confidence=${bestSa.confidence}")
+            return bestSa.toDetection()
+        }
+        val lcCandidates = ArrayList<ScoredCandidate?>(4)
+        val lcVariants = listOf(
+            "eq" to cache.equalized(),
+            "raw" to base,
+            "loc" to cache.localNormalized(),
+            "auto" to cache.autoContrasted()
         )
-        return DocumentDetection(
-            corners = QuadGeometry.toFlat(normalized),
-            confidence = confidence,
-            isAiUsed = true,
-            isFallback = false,
-            source = raw.source,
-            maskCells = raw.maskCells
+        for ((name, pixels) in lcVariants) {
+            lcCandidates.add(evaluate(model, AlignerModel.LC100, name, pixels))
+        }
+        val bestLc = lcCandidates.filterNotNull().maxByOrNull { it.confidence }
+        if (bestLc != null && bestLc.confidence >= LC_ACCEPT_CONFIDENCE) {
+            LogUtil.i(TAG, "辅助模型命中: source=${bestLc.source}, confidence=${bestLc.confidence}")
+            return bestLc.toDetection()
+        }
+        val confidence = maxOf(bestSa?.confidence ?: 0f, bestLc?.confidence ?: 0f)
+        LogUtil.i(TAG, "未命中有效文档: bestConfidence=$confidence")
+        return fullFrameDetection(confidence, "未识别到清晰文档，已保留整幅画面")
+    }
+
+    private suspend fun evaluate(
+        model: DocAlignerModel,
+        variant: AlignerModel,
+        variantName: String,
+        pixels: IntArray
+    ): ScoredCandidate? {
+        val heatmap = model.run(variant, pixels)
+        val candidate = DocAlignerPostprocessor.decode(heatmap) ?: return null
+        return ScoredCandidate(
+            corners = candidate.flat,
+            confidence = candidate.confidence,
+            source = "${variant.name}/$variantName"
         )
     }
 
-    private fun fallbackWithConfidence(confidence: Float, message: String): DocumentDetection {
-        return fullFrameDetection(confidence, message)
+    private fun bestConfidence(candidates: List<ScoredCandidate?>): Float {
+        return candidates.filterNotNull().maxOfOrNull { it.confidence } ?: 0f
+    }
+
+    private data class ScoredCandidate(
+        val corners: List<Float>,
+        val confidence: Float,
+        val source: String
+    ) {
+        fun toDetection(): DocumentDetection {
+            return DocumentDetection(
+                corners = corners,
+                confidence = confidence,
+                isAiUsed = true,
+                isFallback = false,
+                source = source
+            )
+        }
+    }
+
+    private class VariantCache(private val mBase: IntArray) {
+
+        private var mEqualized: IntArray? = null
+        private var mLocalNormalized: IntArray? = null
+        private var mAutoContrasted: IntArray? = null
+
+        fun equalized(): IntArray {
+            return mEqualized ?: AlignerPreprocess.lumaEqualize(mBase).also { mEqualized = it }
+        }
+
+        fun localNormalized(): IntArray {
+            return mLocalNormalized ?: AlignerPreprocess.localNormalize(mBase).also { mLocalNormalized = it }
+        }
+
+        fun autoContrasted(): IntArray {
+            return mAutoContrasted ?: AlignerPreprocess.autoContrast(mBase).also { mAutoContrasted = it }
+        }
     }
 }
