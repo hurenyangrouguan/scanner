@@ -13,8 +13,10 @@ import com.luminascan.app.common.FilterType
 import com.luminascan.app.common.ImageProcessor
 import com.luminascan.app.common.ImageStore
 import com.luminascan.app.common.QuadGeometry
+import com.luminascan.app.common.ScanPose
 import com.luminascan.app.database.ScanPage
 import com.luminascan.app.database.ScanRepository
+import com.luminascan.app.database.toScanPose
 import com.luminascan.app.ml.DocumentDetection
 import com.luminascan.app.ml.DocumentDetector
 import kotlinx.coroutines.CancellationException
@@ -303,7 +305,9 @@ class EditorViewModel(
                 )
             }
             val processedName = page.processedName ?: ImageStore.processedNameFor(page.id)
-            val outcome = renderAndSave(decoded, detection.corners, FilterType.ENHANCE, processedName)
+            val outcome = renderAndSave(
+                decoded, detection.corners, FilterType.ENHANCE, processedName, page.toScanPose(), page.focalPx
+            )
             if (outcome == null) {
                 mUiState.update {
                     it.copy(
@@ -326,7 +330,8 @@ class EditorViewModel(
                 updatedAt = now,
                 isPrepared = true,
                 aiConfidence = detection.confidence,
-                isUsedAi = detection.isAiUsed && !detection.isFallback
+                isUsedAi = detection.isAiUsed && !detection.isFallback,
+                isPoseCorrected = outcome.isPoseCorrected
             )
             withContext(Dispatchers.IO) { mRepository.updatePage(updated) }
             mUiState.update {
@@ -383,7 +388,7 @@ class EditorViewModel(
                             ImageProcessor.MAX_PROCESS_DIM
                         )
                     } ?: throw IOException("原图读取失败: ${page.originalName}")
-                    renderAndSave(source, corners, filter, processedName)
+                    renderAndSave(source, corners, filter, processedName, page.toScanPose(), page.focalPx)
                 } ?: throw IOException("成片保存失败: $processedName")
                 if (generation != mRenderGeneration) {
                     return@launch
@@ -396,7 +401,8 @@ class EditorViewModel(
                     corners = canonical,
                     filterKey = filter.key,
                     updatedAt = System.currentTimeMillis(),
-                    isPrepared = true
+                    isPrepared = true,
+                    isPoseCorrected = outcome.isPoseCorrected
                 )
                 withContext(Dispatchers.IO) { mRepository.updatePage(updated) }
                 if (generation == mRenderGeneration) {
@@ -436,19 +442,22 @@ class EditorViewModel(
         source: Bitmap,
         cornersFlat: List<Float>,
         filter: FilterType,
-        processedName: String
+        processedName: String,
+        pose: ScanPose?,
+        focalPx: Float
     ): RenderOutcome? {
         return withContext(Dispatchers.IO) {
             val app = getApplication<Application>()
             var cropped: Bitmap? = null
             try {
-                cropped = ImageProcessor.cropPerspective(source, cornersFlat)
+                val cropResult = ImageProcessor.cropPerspectiveWithPose(source, cornersFlat, pose, focalPx)
+                cropped = cropResult.bitmap
                 ImageProcessor.applyFilterInPlace(cropped, filter)
                 val target = ImageStore.processedFile(app, processedName)
                 if (!ImageStore.saveJpeg(cropped, target, 92)) {
                     null
                 } else {
-                    RenderOutcome(cropped.width, cropped.height)
+                    RenderOutcome(cropped.width, cropped.height, cropResult.isPoseCorrected)
                 }
             } catch (e: OutOfMemoryError) {
                 LogUtil.e(TAG, "成片渲染内存不足", e)
@@ -510,7 +519,7 @@ class EditorViewModel(
         return getApplication<Application>().getString(resId, *args)
     }
 
-    private data class RenderOutcome(val width: Int, val height: Int)
+    private data class RenderOutcome(val width: Int, val height: Int, val isPoseCorrected: Boolean)
 
     override fun onCleared() {
         mDebounceJob?.cancel()

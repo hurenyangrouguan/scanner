@@ -15,12 +15,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraInfoUnavailableException
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -64,6 +66,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -85,8 +88,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size as ComposeSize
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -106,12 +111,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.luminascan.app.R
 import com.luminascan.app.base.LogUtil
+import com.luminascan.app.common.PoseSnapshot
 import com.luminascan.app.ui.components.GradientButton
 import com.luminascan.app.ui.theme.AccentBlue
 import com.luminascan.app.ui.theme.AccentBlueBright
@@ -123,6 +130,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * 拍摄页，全屏预览 + 液态玻璃控制层。
@@ -335,8 +346,12 @@ private fun CameraContent(
     var cameraError by remember { mutableStateOf<String?>(null) }
     var captureSize by remember { mutableStateOf<Size?>(null) }
     var sensorMaxSize by remember { mutableStateOf<Size?>(null) }
+    var focalLengthPx by remember { mutableStateOf(0f) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
+    val liveState = remember { mutableStateOf<LiveDocumentFrame?>(null) }
+    var boundAnalysis by remember { mutableStateOf<ImageAnalysis?>(null) }
+    var boundAnalysisExecutor by remember { mutableStateOf<ExecutorService?>(null) }
     var isTorchOn by remember { mutableStateOf(false) }
     var isTorchAvailable by remember { mutableStateOf(true) }
     var isGridVisible by rememberSaveable { mutableStateOf(true) }
@@ -344,8 +359,33 @@ private fun CameraContent(
     val flashOverlay = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+    val analyzer = remember(context) {
+        PreviewDocumentAnalyzer(context.applicationContext) { frame -> liveState.value = frame }
+    }
+    val poseTracker = remember(context) { PoseSensorTracker(context.applicationContext) }
 
     BackHandler(onBack = { latestOnClose() })
+
+    DisposableEffect(lifecycleOwner, poseTracker) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> poseTracker.start()
+                Lifecycle.Event.ON_STOP -> poseTracker.stop()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            poseTracker.start()
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            poseTracker.stop()
+        }
+    }
+    DisposableEffect(analyzer) {
+        onDispose { analyzer.release() }
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
@@ -362,12 +402,14 @@ private fun CameraContent(
         }
     }
 
-    DisposableEffect(lifecycleOwner, bindAttempt) {
+    DisposableEffect(lifecycleOwner, bindAttempt, analyzer) {
         val future = ProcessCameraProvider.getInstance(context)
         val mainExecutor = ContextCompat.getMainExecutor(context)
         var provider: ProcessCameraProvider? = null
         isCameraReady = false
         cameraError = null
+        liveState.value = null
+        analyzer.reset()
         future.addListener({
             try {
                 val cameraProvider = future.get()
@@ -377,11 +419,14 @@ private fun CameraContent(
                     cameraError = context.getString(R.string.camera_no_camera)
                     return@addListener
                 }
-                val bound = CameraBinder.bind(cameraProvider, lifecycleOwner, selector, previewView)
+                val bound = CameraBinder.bind(cameraProvider, lifecycleOwner, selector, previewView, analyzer)
                 cameraRef = bound.camera
                 imageCapture = bound.imageCapture
                 captureSize = bound.captureSize
                 sensorMaxSize = bound.sensorMaxJpegSize
+                focalLengthPx = bound.focalPx
+                boundAnalysis = bound.analysis
+                boundAnalysisExecutor = bound.analysisExecutor
                 isTorchAvailable = bound.camera.cameraInfo.hasFlashUnit()
                 isCameraReady = true
                 cameraError = null
@@ -412,6 +457,15 @@ private fun CameraContent(
             } catch (e: IllegalStateException) {
                 LogUtil.w(TAG, "解绑相机失败: ${e.message}")
             }
+            try {
+                boundAnalysis?.clearAnalyzer()
+            } catch (e: IllegalStateException) {
+                LogUtil.w(TAG, "清理预览分析器失败: ${e.message}")
+            }
+            boundAnalysisExecutor?.shutdown()
+            boundAnalysis = null
+            boundAnalysisExecutor = null
+            liveState.value = null
         }
     }
 
@@ -451,7 +505,7 @@ private fun CameraContent(
                 flashOverlay.snapTo(0.82f)
                 flashOverlay.animateTo(0f, animationSpec = tween(durationMillis = 380))
             }
-            viewModel.capture(capture)
+            viewModel.capture(capture, poseTracker.currentPose(), focalLengthPx)
         }
     }
 
@@ -480,8 +534,10 @@ private fun CameraContent(
         )
         DocumentGuideOverlay(
             isGridVisible = isGridVisible,
+            liveState = liveState,
             modifier = Modifier.fillMaxSize()
         )
+        LiveDocumentRingLayer(liveState = liveState, modifier = Modifier.fillMaxSize())
 
         Column(
             modifier = Modifier
@@ -564,11 +620,10 @@ private fun CameraContent(
                         .padding(horizontal = 11.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(if (state.isAutoCropEnabled) Color(0xFF7CF2FF) else Color(0xFFFFC27A))
+                    AiStatusDot(
+                        liveState = liveState,
+                        isAutoCropEnabled = state.isAutoCropEnabled,
+                        modifier = Modifier.size(6.dp)
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
@@ -589,6 +644,8 @@ private fun CameraContent(
                     onSelect = viewModel::setBatchMode
                 )
             }
+            Spacer(Modifier.height(8.dp))
+            SensorPoseChip(tracker = poseTracker)
             AnimatedVisibility(
                 visible = state.errorMessage != null,
                 enter = fadeIn(),
@@ -1094,7 +1151,12 @@ private fun ShutterButton(
 }
 
 @Composable
-private fun DocumentGuideOverlay(isGridVisible: Boolean, modifier: Modifier = Modifier) {
+private fun DocumentGuideOverlay(
+    isGridVisible: Boolean,
+    liveState: State<LiveDocumentFrame?>,
+    modifier: Modifier = Modifier
+) {
+    val isDocumentLocked = liveState.value?.isFresh == true
     val transition = rememberInfiniteTransition(label = "doc_scan")
     val scanProgress = transition.animateFloat(
         initialValue = 0.10f,
@@ -1116,9 +1178,10 @@ private fun DocumentGuideOverlay(isGridVisible: Boolean, modifier: Modifier = Mo
         val top = centerY - frameHeight / 2f
         val right = centerX + frameWidth / 2f
         val bottom = centerY + frameHeight / 2f
+        val frameAlpha = if (isDocumentLocked) 0.28f else 1f
 
         drawRoundRect(
-            color = Color.White.copy(alpha = 0.20f),
+            color = Color.White.copy(alpha = 0.20f * frameAlpha),
             topLeft = Offset(left, top),
             size = ComposeSize(frameWidth, frameHeight),
             cornerRadius = CornerRadius(18.dp.toPx(), 18.dp.toPx()),
@@ -1132,7 +1195,7 @@ private fun DocumentGuideOverlay(isGridVisible: Boolean, modifier: Modifier = Mo
         )
 
         if (isGridVisible) {
-            val gridColor = Color.White.copy(alpha = 0.14f)
+            val gridColor = Color.White.copy(alpha = 0.14f * frameAlpha)
             for (i in 1..2) {
                 val x = left + frameWidth * i / 3f
                 drawLine(
@@ -1151,84 +1214,282 @@ private fun DocumentGuideOverlay(isGridVisible: Boolean, modifier: Modifier = Mo
             }
         }
 
-        val arm = frameWidth * 0.14f
-        val glowWidth = 9.dp.toPx()
-        val mainWidth = 3.2.dp.toPx()
-        val corners = listOf(
-            Triple(Offset(left, top), 1f, 1f),
-            Triple(Offset(right, top), -1f, 1f),
-            Triple(Offset(right, bottom), -1f, -1f),
-            Triple(Offset(left, bottom), 1f, -1f)
-        )
-        for ((corner, sx, sy) in corners) {
-            val horizontalEnd = Offset(corner.x + sx * arm, corner.y)
-            val verticalEnd = Offset(corner.x, corner.y + sy * arm)
-            drawLine(
-                color = AccentCyan.copy(alpha = 0.24f),
-                start = corner,
-                end = horizontalEnd,
-                strokeWidth = glowWidth,
-                cap = StrokeCap.Round
+        if (!isDocumentLocked) {
+            val arm = frameWidth * 0.14f
+            val glowWidth = 9.dp.toPx()
+            val mainWidth = 3.2.dp.toPx()
+            val corners = listOf(
+                Triple(Offset(left, top), 1f, 1f),
+                Triple(Offset(right, top), -1f, 1f),
+                Triple(Offset(right, bottom), -1f, -1f),
+                Triple(Offset(left, bottom), 1f, -1f)
             )
-            drawLine(
-                color = AccentCyan.copy(alpha = 0.24f),
-                start = corner,
-                end = verticalEnd,
-                strokeWidth = glowWidth,
-                cap = StrokeCap.Round
+            for ((corner, sx, sy) in corners) {
+                val horizontalEnd = Offset(corner.x + sx * arm, corner.y)
+                val verticalEnd = Offset(corner.x, corner.y + sy * arm)
+                drawLine(
+                    color = AccentCyan.copy(alpha = 0.24f),
+                    start = corner,
+                    end = horizontalEnd,
+                    strokeWidth = glowWidth,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = AccentCyan.copy(alpha = 0.24f),
+                    start = corner,
+                    end = verticalEnd,
+                    strokeWidth = glowWidth,
+                    cap = StrokeCap.Round
+                )
+            }
+            val cornerBrush = Brush.linearGradient(
+                colors = listOf(Color.White, Color(0xFF9BF3FF), Color.White),
+                start = Offset(left, top),
+                end = Offset(right, bottom)
             )
-        }
-        val cornerBrush = Brush.linearGradient(
-            colors = listOf(Color.White, Color(0xFF9BF3FF), Color.White),
-            start = Offset(left, top),
-            end = Offset(right, bottom)
-        )
-        for ((corner, sx, sy) in corners) {
-            drawLine(
-                brush = cornerBrush,
-                start = corner,
-                end = Offset(corner.x + sx * arm, corner.y),
-                strokeWidth = mainWidth,
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                brush = cornerBrush,
-                start = corner,
-                end = Offset(corner.x, corner.y + sy * arm),
-                strokeWidth = mainWidth,
-                cap = StrokeCap.Round
-            )
-        }
+            for ((corner, sx, sy) in corners) {
+                drawLine(
+                    brush = cornerBrush,
+                    start = corner,
+                    end = Offset(corner.x + sx * arm, corner.y),
+                    strokeWidth = mainWidth,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    brush = cornerBrush,
+                    start = corner,
+                    end = Offset(corner.x, corner.y + sy * arm),
+                    strokeWidth = mainWidth,
+                    cap = StrokeCap.Round
+                )
+            }
 
-        val beamY = top + frameHeight * scanProgress.value
-        val bandHalf = 18.dp.toPx()
-        drawRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    Color.Transparent,
-                    AccentCyan.copy(alpha = 0.24f),
-                    Color.Transparent
+            val beamY = top + frameHeight * scanProgress.value
+            val bandHalf = 18.dp.toPx()
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        AccentCyan.copy(alpha = 0.24f),
+                        Color.Transparent
+                    ),
+                    startY = beamY - bandHalf,
+                    endY = beamY + bandHalf
                 ),
-                startY = beamY - bandHalf,
-                endY = beamY + bandHalf
-            ),
-            topLeft = Offset(left + 2.dp.toPx(), beamY - bandHalf),
-            size = ComposeSize(frameWidth - 4.dp.toPx(), bandHalf * 2f)
+                topLeft = Offset(left + 2.dp.toPx(), beamY - bandHalf),
+                size = ComposeSize(frameWidth - 4.dp.toPx(), bandHalf * 2f)
+            )
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        AccentCyan.copy(alpha = 0.85f),
+                        Color.White,
+                        AccentCyan.copy(alpha = 0.85f),
+                        Color.Transparent
+                    ),
+                    startX = left + 8.dp.toPx(),
+                    endX = right - 8.dp.toPx()
+                ),
+                topLeft = Offset(left + 8.dp.toPx(), beamY - 1.2.dp.toPx()),
+                size = ComposeSize(frameWidth - 16.dp.toPx(), 2.4.dp.toPx())
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveDocumentRingLayer(
+    liveState: State<LiveDocumentFrame?>,
+    modifier: Modifier = Modifier
+) {
+    val live = liveState.value ?: return
+    LiveDocumentRingOverlay(
+        corners = live.corners,
+        sourceWidth = live.sourceWidth,
+        sourceHeight = live.sourceHeight,
+        alpha = if (live.isFresh) 1f else 0.55f,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun AiStatusDot(
+    liveState: State<LiveDocumentFrame?>,
+    isAutoCropEnabled: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val isLocked = liveState.value?.isFresh == true
+    val color = when {
+        isLocked && isAutoCropEnabled -> Color(0xFF6EF2C0)
+        isAutoCropEnabled -> Color(0xFF7CF2FF)
+        else -> Color(0xFFFFC27A)
+    }
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(color)
+    )
+}
+
+@Composable
+private fun LiveDocumentRingOverlay(
+    corners: List<Float>,
+    sourceWidth: Int,
+    sourceHeight: Int,
+    alpha: Float,
+    modifier: Modifier = Modifier
+) {
+    if (corners.size != 8 || sourceWidth <= 0 || sourceHeight <= 0) {
+        return
+    }
+    val qx0 by animateFloatAsState(corners[0], tween(240, easing = LinearEasing), label = "ring_x0")
+    val qy0 by animateFloatAsState(corners[1], tween(240, easing = LinearEasing), label = "ring_y0")
+    val qx1 by animateFloatAsState(corners[2], tween(240, easing = LinearEasing), label = "ring_x1")
+    val qy1 by animateFloatAsState(corners[3], tween(240, easing = LinearEasing), label = "ring_y1")
+    val qx2 by animateFloatAsState(corners[4], tween(240, easing = LinearEasing), label = "ring_x2")
+    val qy2 by animateFloatAsState(corners[5], tween(240, easing = LinearEasing), label = "ring_y2")
+    val qx3 by animateFloatAsState(corners[6], tween(240, easing = LinearEasing), label = "ring_x3")
+    val qy3 by animateFloatAsState(corners[7], tween(240, easing = LinearEasing), label = "ring_y3")
+    val breathing = rememberInfiniteTransition(label = "doc_ring").animateFloat(
+        initialValue = 0.84f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "ring_breath"
+    )
+    Canvas(modifier = modifier) {
+        val sw = sourceWidth.toFloat()
+        val sh = sourceHeight.toFloat()
+        val scale = max(size.width / sw, size.height / sh)
+        val dispW = sw * scale
+        val dispH = sh * scale
+        val ox = (size.width - dispW) * 0.5f
+        val oy = (size.height - dispH) * 0.5f
+        val pts = listOf(
+            Offset(ox + qx0 * dispW, oy + qy0 * dispH),
+            Offset(ox + qx1 * dispW, oy + qy1 * dispH),
+            Offset(ox + qx2 * dispW, oy + qy2 * dispH),
+            Offset(ox + qx3 * dispW, oy + qy3 * dispH)
         )
-        drawRect(
-            brush = Brush.horizontalGradient(
+        val path = Path().apply {
+            moveTo(pts[0].x, pts[0].y)
+            lineTo(pts[1].x, pts[1].y)
+            lineTo(pts[2].x, pts[2].y)
+            lineTo(pts[3].x, pts[3].y)
+            close()
+        }
+        val glowAlpha = alpha * breathing.value
+        drawPath(
+            path = path,
+            brush = Brush.linearGradient(
                 colors = listOf(
-                    Color.Transparent,
-                    AccentCyan.copy(alpha = 0.85f),
-                    Color.White,
-                    AccentCyan.copy(alpha = 0.85f),
-                    Color.Transparent
+                    AccentCyan.copy(alpha = 0.10f * glowAlpha),
+                    AccentBlue.copy(alpha = 0.03f * glowAlpha)
                 ),
-                startX = left + 8.dp.toPx(),
-                endX = right - 8.dp.toPx()
+                start = pts[0],
+                end = pts[2]
+            )
+        )
+        drawPath(
+            path = path,
+            color = AccentCyan.copy(alpha = 0.07f * glowAlpha),
+            style = Stroke(width = 26.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawPath(
+            path = path,
+            color = AccentCyan.copy(alpha = 0.14f * glowAlpha),
+            style = Stroke(width = 15.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawPath(
+            path = path,
+            color = Color(0xFF7CF2FF).copy(alpha = 0.28f * glowAlpha),
+            style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawPath(
+            path = path,
+            brush = Brush.linearGradient(
+                colors = listOf(Color.White, Color(0xFFA6F6FF), Color(0xFF7FD8FF), Color.White),
+                start = pts[0],
+                end = pts[2]
             ),
-            topLeft = Offset(left + 8.dp.toPx(), beamY - 1.2.dp.toPx()),
-            size = ComposeSize(frameWidth - 16.dp.toPx(), 2.4.dp.toPx())
+            alpha = alpha,
+            style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        pts.forEach { point ->
+            drawCircle(color = Color(0xFFBDF7FF).copy(alpha = 0.30f * glowAlpha), radius = 7.dp.toPx(), center = point)
+            drawCircle(color = Color.White.copy(alpha = 0.95f * alpha), radius = 2.6.dp.toPx(), center = point)
+        }
+    }
+}
+
+@Composable
+private fun SensorPoseChip(tracker: PoseSensorTracker, modifier: Modifier = Modifier) {
+    val pose: PoseSnapshot? by tracker.pose.collectAsStateWithLifecycle()
+    val isAvailable = pose?.isValid == true
+    val tilt = if (isAvailable) pose?.tiltDeg ?: 0f else 0f
+    val upX = if (isAvailable) pose?.upX ?: 0f else 0f
+    val upY = if (isAvailable) pose?.upY ?: -1f else -1f
+    val isAligned = isAvailable && tilt <= POSE_ALIGNED_DEG
+    val isFar = isAvailable && tilt > POSE_FAR_DEG
+    val accent = when {
+        !isAvailable -> Color.White.copy(alpha = 0.55f)
+        isAligned -> Color(0xFF7CF2C8)
+        isFar -> Color(0xFFFF9E9E)
+        else -> Color(0xFFFFD27A)
+    }
+    val label = when {
+        !isAvailable -> stringResource(R.string.camera_pose_unavailable)
+        isAligned -> stringResource(R.string.camera_pose_aligned, tilt.roundToInt())
+        isFar -> stringResource(R.string.camera_pose_far, tilt.coerceAtMost(180f).roundToInt())
+        else -> stringResource(R.string.camera_pose_tilted, tilt.roundToInt())
+    }
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0x6604070F))
+            .border(1.dp, Color.White.copy(alpha = 0.13f), RoundedCornerShape(50))
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Canvas(modifier = Modifier.size(15.dp)) {
+            val radius = size.minDimension / 2f
+            drawCircle(
+                color = Color.White.copy(alpha = 0.22f),
+                radius = radius,
+                center = center,
+                style = Stroke(width = 1.1.dp.toPx())
+            )
+            if (isAvailable) {
+                val factor = (tilt / 28f).coerceIn(0f, 1f)
+                val len = hypot(upX, upY).coerceAtLeast(0.01f)
+                val dx = (upX / len) * radius * 0.48f * factor
+                val dy = (upY / len) * radius * 0.48f * factor
+                drawCircle(
+                    color = accent,
+                    radius = radius * 0.34f,
+                    center = Offset(center.x + dx, center.y + dy)
+                )
+            } else {
+                drawLine(
+                    color = accent,
+                    start = Offset(center.x - radius * 0.4f, center.y),
+                    end = Offset(center.x + radius * 0.4f, center.y),
+                    strokeWidth = 1.2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                color = Color.White.copy(alpha = 0.92f),
+                fontSize = 10.5.sp
+            ),
+            maxLines = 1
         )
     }
 }
@@ -1264,3 +1525,5 @@ private tailrec fun Context.findActivity(): Activity? {
 }
 
 private const val TAG = "CameraScreen"
+private const val POSE_ALIGNED_DEG = 20f
+private const val POSE_FAR_DEG = 110f

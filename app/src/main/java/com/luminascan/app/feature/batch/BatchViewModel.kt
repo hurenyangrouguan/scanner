@@ -16,6 +16,7 @@ import com.luminascan.app.common.ImageStore
 import com.luminascan.app.common.QuadGeometry
 import com.luminascan.app.database.ScanPage
 import com.luminascan.app.database.ScanRepository
+import com.luminascan.app.database.toScanPose
 import com.luminascan.app.ml.DocumentDetection
 import com.luminascan.app.ml.DocumentDetector
 import com.luminascan.app.feature.editor.PrepareStage
@@ -170,11 +171,14 @@ class BatchViewModel(
         val outcome = withContext(Dispatchers.IO) {
             var cropped: Bitmap? = null
             try {
-                cropped = ImageProcessor.cropPerspective(decoded, detection.corners)
+                val cropResult = ImageProcessor.cropPerspectiveWithPose(
+                    decoded, detection.corners, page.toScanPose(), page.focalPx
+                )
+                cropped = cropResult.bitmap
                 ImageProcessor.applyFilterInPlace(cropped, FilterType.ENHANCE)
                 val target = ImageStore.processedFile(context, processedName)
                 if (ImageStore.saveJpeg(cropped, target, 92)) {
-                    BatchRender(cropped.width, cropped.height)
+                    BatchRender(cropped.width, cropped.height, cropResult.isPoseCorrected)
                 } else {
                     null
                 }
@@ -209,13 +213,14 @@ class BatchViewModel(
             updatedAt = System.currentTimeMillis(),
             isPrepared = true,
             aiConfidence = detection.confidence,
-            isUsedAi = detection.isAiUsed && !detection.isFallback
+            isUsedAi = detection.isAiUsed && !detection.isFallback,
+            isPoseCorrected = outcome.isPoseCorrected
         )
         withContext(Dispatchers.IO) { mRepository.updatePage(updated) }
         return updated
     }
 
-    private data class BatchRender(val width: Int, val height: Int)
+    private data class BatchRender(val width: Int, val height: Int, val isPoseCorrected: Boolean)
 
     private data class BatchProgressInfo(
         val total: Int = 0,

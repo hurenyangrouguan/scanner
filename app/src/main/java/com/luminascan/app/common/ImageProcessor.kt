@@ -40,20 +40,47 @@ object ImageProcessor {
     private const val MIN_LUMA_SPAN = 32
 
     /**
+     * 裁切结果。
+     *
+     * @param bitmap 成片位图
+     * @param isPoseCorrected 是否应用了姿态校正
+     * @author AI-Generated
+     */
+    data class CropResult(val bitmap: Bitmap, val isPoseCorrected: Boolean)
+
+    /**
      * 按归一化四边形做透视校正，返回新的位图。
      */
     fun cropPerspective(src: Bitmap, cornersFlat: List<Float>, maxDim: Int = MAX_PROCESS_DIM): Bitmap {
+        return cropPerspectiveWithPose(src, cornersFlat, null, 0f, maxDim).bitmap
+    }
+
+    /**
+     * 带姿态参数的透视裁切，按传感器方案校正长宽比与页面方向。
+     */
+    fun cropPerspectiveWithPose(
+        src: Bitmap,
+        cornersFlat: List<Float>,
+        pose: ScanPose?,
+        focalPx: Float,
+        maxDim: Int = MAX_PROCESS_DIM
+    ): CropResult {
         val corners = QuadGeometry.clampToUnit(QuadGeometry.canonicalize(QuadGeometry.fromFlat(cornersFlat)))
-        val size = QuadGeometry.cropTargetSize(corners, src.width, src.height, maxDim)
+        val canonicalFlat = QuadGeometry.toFlat(corners)
         if (QuadGeometry.isFullFrame(corners, 0.004)) {
-            return scaleCopy(src, size)
+            val size = QuadGeometry.cropTargetSize(corners, src.width, src.height, maxDim)
+            return CropResult(scaleCopy(src, size), false)
         }
+        val plan = SensorRectifier.plan(canonicalFlat, src.width, src.height, pose, focalPx)
+        val size = SensorRectifier.targetSize(canonicalFlat, src.width, src.height, maxDim, plan)
         val w = (src.width - 1).coerceAtLeast(1).toFloat()
         val h = (src.height - 1).coerceAtLeast(1).toFloat()
         val srcPoints = FloatArray(8)
+        val turns = ((plan.rotationTurnsCcw % 4) + 4) % 4
         for (i in 0 until 4) {
-            srcPoints[i * 2] = (corners[i].x * w).toFloat()
-            srcPoints[i * 2 + 1] = (corners[i].y * h).toFloat()
+            val corner = corners[(i + turns) % 4]
+            srcPoints[i * 2] = (corner.x * w).toFloat()
+            srcPoints[i * 2 + 1] = (corner.y * h).toFloat()
         }
         val dstPoints = floatArrayOf(
             0f, 0f,
@@ -64,7 +91,7 @@ object ImageProcessor {
         val matrix = Matrix()
         if (!matrix.setPolyToPoly(srcPoints, 0, dstPoints, 0, 4)) {
             LogUtil.w(TAG, "透视矩阵求解失败，回退为整图缩放")
-            return scaleCopy(src, size)
+            return CropResult(scaleCopy(src, size), false)
         }
         return try {
             val output = Bitmap.createBitmap(size.width, size.height, Bitmap.Config.ARGB_8888)
@@ -72,17 +99,17 @@ object ImageProcessor {
             canvas.drawColor(Color.WHITE)
             val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
             canvas.drawBitmap(src, matrix, paint)
-            output
+            CropResult(output, plan.isApplied)
         } catch (e: IllegalArgumentException) {
             LogUtil.e(TAG, "透视裁切失败", e)
-            scaleCopy(src, size)
+            CropResult(scaleCopy(src, size), false)
         } catch (e: OutOfMemoryError) {
             LogUtil.e(TAG, "透视裁切内存不足", e)
             val half = ImageSize(
                 (size.width / 2).coerceAtLeast(16),
                 (size.height / 2).coerceAtLeast(16)
             )
-            scaleCopy(src, half)
+            CropResult(scaleCopy(src, half), plan.isApplied)
         }
     }
 

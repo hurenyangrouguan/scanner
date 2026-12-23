@@ -57,6 +57,13 @@
     <string name="batch_failed_note">有 %1$d 页处理失败并已跳过</string>
     <string name="batch_generating">正在生成高清成片</string>
     <string name="batch_no_export">暂无可导出页面</string>
+    <string name="camera_pose_aligned">姿态 %1$d° · 与文稿较平行</string>
+    <string name="camera_pose_tilted">姿态 %1$d° · 建议放平手机</string>
+    <string name="camera_pose_far">姿态 %1$d° · 请正对文稿</string>
+    <string name="camera_pose_unavailable">姿态传感器不可用</string>
+    <string name="editor_pose_badge">姿态校正 · 倾斜 %1$d°</string>
+    <string name="settings_pose_title">陀螺仪 + 加速计姿态校正</string>
+    <string name="settings_pose_desc">实时估计手机相对文稿的倾角，自动补偿透视比例与页面方向，文字和图片一并校正</string>
     <string name="camera_title">对准文档</string>
     <string name="camera_hint">尽量填满取景框，AI 会自动识别四边</string>
     <string name="camera_ai_on">AI 自动裁切已开启</string>

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.ScreenRotationAlt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -225,6 +226,13 @@ fun SettingsDialog(onDismiss: () -> Unit) {
                                     }
                                 )
                             }
+                        )
+                        PanelDivider()
+                        ActionRow(
+                            icon = Icons.Rounded.ScreenRotationAlt,
+                            title = stringResource(R.string.settings_pose_title),
+                            subtitle = stringResource(R.string.settings_pose_desc),
+                            iconTint = AccentCyan
                         )
                     }
 

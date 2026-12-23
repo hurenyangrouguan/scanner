@@ -13,6 +13,7 @@ import com.luminascan.app.base.LogUtil
 import com.luminascan.app.common.AppPrefs
 import com.luminascan.app.common.FilterType
 import com.luminascan.app.common.ImageStore
+import com.luminascan.app.common.PoseSnapshot
 import com.luminascan.app.common.QuadGeometry
 import com.luminascan.app.database.ScanPage
 import com.luminascan.app.database.ScanRepository
@@ -70,17 +71,21 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         CameraUiState(isAutoCropEnabled = mPrefs.isAutoCropEnabled())
     )
     private val mEvents = MutableSharedFlow<CameraEvent>(extraBufferCapacity = 2)
+    private var mPendingPose: PoseSnapshot? = null
+    private var mPendingFocalPx = 0f
 
     val uiState: StateFlow<CameraUiState> = mUiState.asStateFlow()
     val events: SharedFlow<CameraEvent> = mEvents.asSharedFlow()
 
-    fun capture(imageCapture: ImageCapture) {
+    fun capture(imageCapture: ImageCapture, pose: PoseSnapshot? = null, focalPx: Float = 0f) {
         if (mUiState.value.isCapturing) {
             return
         }
         val app = getApplication<Application>()
         val pageId = UUID.randomUUID().toString()
         val target = ImageStore.originalFile(app, ImageStore.originalNameFor(pageId))
+        mPendingPose = pose
+        mPendingFocalPx = focalPx
         mUiState.update { it.copy(isCapturing = true, errorMessage = null) }
         val options = ImageCapture.OutputFileOptions.Builder(target).build()
         val executor = ContextCompat.getMainExecutor(app)
@@ -89,11 +94,17 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             executor,
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                    handleImageSaved(pageId, target)
+                    val capturedPose = mPendingPose
+                    val capturedFocal = mPendingFocalPx
+                    mPendingPose = null
+                    mPendingFocalPx = 0f
+                    handleImageSaved(pageId, target, capturedPose, capturedFocal)
                 }
 
                 override fun onError(exception: ImageCaptureException) {
                     LogUtil.e(TAG, "拍摄失败: imageCaptureError=${exception.imageCaptureError}", exception)
+                    mPendingPose = null
+                    mPendingFocalPx = 0f
                     ImageStore.deleteQuietly(target)
                     viewModelScope.launch {
                         failCapture(app.getString(R.string.camera_capture_failed))
@@ -125,7 +136,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun handleImageSaved(pageId: String, target: File) {
+    private fun handleImageSaved(pageId: String, target: File, pose: PoseSnapshot?, focalPx: Float) {
         val app = getApplication<Application>()
         viewModelScope.launch {
             try {
@@ -150,7 +161,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                         updatedAt = now,
                         isPrepared = false,
                         aiConfidence = 0f,
-                        isUsedAi = false
+                        isUsedAi = false,
+                        poseTiltDeg = pose?.tiltDeg ?: PoseSnapshot.INVALID_TILT,
+                        poseRollDeg = pose?.rollDeg ?: 0f,
+                        poseUpX = pose?.upX ?: 0f,
+                        poseUpY = pose?.upY ?: -1f,
+                        focalPx = focalPx,
+                        isPoseCorrected = false
                     )
                     mRepository.addPage(created)
                     created

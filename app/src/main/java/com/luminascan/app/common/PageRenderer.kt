@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import com.luminascan.app.base.LogUtil
 import com.luminascan.app.database.ScanPage
+import com.luminascan.app.database.toScanPose
 
 /**
  * 按原始照片与裁切参数生成成片并写回应用缓存目录。
@@ -32,7 +33,8 @@ object PageRenderer {
         }
         var cropped: Bitmap? = null
         return try {
-            cropped = ImageProcessor.cropPerspective(decoded, cornersFlat)
+            val cropResult = ImageProcessor.cropPerspectiveWithPose(decoded, cornersFlat, page.toScanPose(), page.focalPx)
+            cropped = cropResult.bitmap
             if (cropped !== decoded) {
                 decoded.recycle()
             }
@@ -53,7 +55,8 @@ object PageRenderer {
                 corners = canonicalCorners,
                 filterKey = filter.key,
                 updatedAt = now,
-                isPrepared = true
+                isPrepared = true,
+                isPoseCorrected = cropResult.isPoseCorrected
             )
         } catch (e: OutOfMemoryError) {
             LogUtil.e(TAG, "成片渲染内存不足", e)

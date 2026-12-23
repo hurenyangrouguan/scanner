@@ -1,9 +1,9 @@
 # Lumina Scan · 液态玻璃 AI 文档扫描器
 
-Lumina Scan 是一款完全离线、开源的 Android 文档扫描应用：用摄像头最大分辨率拍摄纸质文档，由端侧 AI 模型 DocAligner（FastViT-SA24 主模型 + LC100 辅助模型）自动识别纸张四边，完成透视裁切与画质增强，并以 A4 PDF 或逐页 JPG 导出到 `Download/scanner`。界面采用自研的液态玻璃设计语言：流动极光背景、半透明玻璃卡片、镜面高光、细描边与柔和投影。
+Lumina Scan 是一款完全离线、开源的 Android 文档扫描应用：用摄像头最大分辨率拍摄纸质文档，由端侧 AI 模型 DocAligner（FastViT-SA24 主模型 + LC100 辅助模型）自动识别纸张四边，完成透视裁切与画质增强，并结合加速计与陀螺仪校正拍摄倾角造成的透视比例与方向偏差，以 A4 PDF 或逐页 JPG 导出到 `Download/scanner`。界面采用自研的液态玻璃设计语言：流动极光背景、半透明玻璃卡片、镜面高光、细描边与柔和投影。
 
 - 包名：`com.luminascan.app`
-- 版本：`1.2.0`（versionCode 3）
+- 版本：`1.3.0`（versionCode 4）
 - 系统要求：Android 8.0+（minSdk 26），targetSdk / compileSdk 35
 - 应用代码许可：GPL-3.0，见 [LICENSE](LICENSE)
 - 第三方组件与模型：见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
@@ -22,20 +22,23 @@ Lumina Scan 是一款完全离线、开源的 Android 文档扫描应用：用�
 | 原图留存 | 相机拍摄的原始 JPEG 直接保存到应用专属目录，保持全分辨率，不因裁切或滤镜而改写。 |
 | 图库与多选 | 最近扫描网格、长按/选择进入多选、全选、批量导出与批量删除（同步清理原图与成片）。 |
 | 连拍多页 | 相机切换“连拍”后连续拍摄多页；点“完成 · N 页”进入多页处理页，AI 逐页自动裁切并可逐页微调，最后一次性导出多页 PDF 或逐页 JPG。 |
+| 实时文稿光圈 | 拍摄时以约 320 ms 间隔分析预览帧，自适应轮询 LC100 / SA24 的多种光照增强变体；检测到文稿后用平滑跟踪的发光闭合光圈包住纸张四边，未锁定时保留静态取景框与扫描光束。 |
+| 姿态感知与自动矫正 | 加速计 + 陀螺仪互补滤波以约 50 Hz 输出相对重力方向的倾角、横滚与重力投影方向；拍摄时随页面记录姿态与焦距，成片时用重力平面法线与单应矩阵分解恢复真实长宽比，并按重力方向自动旋转 90°/180° 摆正，文字与图片一并校正。 |
 | 隐私与离线 | 无网络权限；模型与字体随 APK 打包，首次使用无需下载。 |
 
 ## 使用流程
 
 1. **首页**：品牌区、主视觉玻璃卡片与“开始扫描”按钮，下方是扫描图库。点击“选择”或长按扫描卡片进入多选模式，可全选、批量导出与删除。
-2. **拍摄页**：全屏 CameraX 预览、文档取景框（四角发光括号、流动扫描光束、可开关的 3×3 参考网格）、实际分辨率标签、AI 裁切状态、“单张 / 连拍”切换、闪光灯、参考网格开关、最近扫描缩略图与快门。单张模式拍完即进入编辑；连拍模式可连续拍摄多页，缩略图角标显示本批已拍页数，点击“完成 · N 页”进入多页处理页。首次进入会请求相机权限，拒绝后可重新授权或前往系统设置。
+2. **拍摄页**：全屏 CameraX 预览、文档取景框（四角发光括号、流动扫描光束、可开关的 3×3 参考网格）、实际分辨率标签、AI 裁切状态、“单张 / 连拍”切换、姿态提示胶囊、闪光灯、参考网格开关、最近扫描缩略图与快门。识别到文稿时，取景框切换为贴合纸张四边的呼吸光圈，AI 状态点变绿；姿态胶囊实时显示“姿态 12° · 与文稿较平行”或“建议放平手机”。单张模式拍完即进入编辑；连拍模式可连续拍摄多页，缩略图角标显示本批已拍页数，点击“完成 · N 页”进入多页处理页。首次进入会请求相机权限，拒绝后可重新授权或前往系统设置。
 3. **多页处理页**：连拍完成后按顺序对每页运行 AI 自动裁切与增强，显示进度“第 x / N 页”；完成后以双列玻璃卡片展示各页成片，点击任一页可进入编辑页逐页微调；底部可“返回首页”或“导出 N 页”，一次导出多页 A4 PDF 或逐页 JPG。
 4. **编辑页**：
    - 顶部：返回、AI 置信度/手动副标题、“重新识别”。
    - 分段切换：“成片预览”与“调整边框”。调整边框中可拖动四个玻璃角点贴合纸张边缘，松手约半秒后自动重建成片。
    - 滤镜：原图、增强、黑白、灰度；切换后从原始大图重新渲染，处理中显示加载指示。
+   - 姿态标记：若本页应用了姿态校正，预览区左上角显示“姿态校正 · 倾斜 xx°”胶囊。
    - 底部：“保存并返回”与“导出”。改动会自动保存，返回时会等待最新一次渲染完成。
 5. **导出弹层**：选择 PDF 或图片格式，确认后写入 `Download/scanner`，成功页列出实际文件路径。
-6. **设置与关于**：显示原图目录、成片目录、导出目录；可关闭“拍摄后自动 AI 裁切”；展示模型信息和完整第三方许可列表。
+6. **设置与关于**：显示原图目录、成片目录、导出目录；可关闭“拍摄后自动 AI 裁切”；展示陀螺仪 + 加速计姿态校正说明、模型信息和完整第三方许可列表。
 
 ## 关键技术实现
 
@@ -45,9 +48,10 @@ Lumina Scan 是一款完全离线、开源的 Android 文档扫描应用：用�
 
 1. 通过 `ProcessCameraProvider.getCameraInfo(selector)` 取得相机信息，读取 `CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP.getOutputSizes(ImageFormat.JPEG)`，取面积最大者。
 2. 将其作为 `ResolutionStrategy(candidate, FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)` 绑定到 `ImageCapture`；该组合绑定失败时自动回退到 `16384×16384` 上界。
-3. 预览固定约 `1280×960` 保持取景流畅，拍照使用最高质量模式与 100% JPEG 质量。
+3. 预览固定约 `1280×960` 保持取景流畅，拍照使用最高质量模式与 100% JPEG 质量；同时尝试绑定 `640×480` 的 `ImageAnalysis` 做实时文稿检测，若三用例组合不受支持则自动回退为双用例（仅保留静态取景框）。
 4. 绑定后读取 `ImageCapture.resolutionInfo` 实际像素；仅当实际像素等于传感器最大 JPEG 时标注“最高分辨率”，否则如实显示实际像素。
-5. 竖屏锁定；原图文件不做重新编码，解码阶段通过 `ExifInterface` 按 EXIF 方向校正。
+5. 读取 `LENS_INFO_AVAILABLE_FOCAL_LENGTHS` 与 `SENSOR_INFO_PHYSICAL_SIZE`，按实际拍照长边换算焦距像素值，随页面记录供姿态校正使用。
+6. 竖屏锁定；原图文件不做重新编码，解码阶段通过 `ExifInterface` 按 EXIF 方向校正。
 
 ### 2. 端侧 AI 与后处理
 
@@ -69,10 +73,21 @@ Lumina Scan 是一款完全离线、开源的 Android 文档扫描应用：用�
   - 16 张多背景合成挑战集（木纹/格纹/布料/蓝夹、回执与报告、阴影/偏色/干扰物）：0 失败，平均角点误差 3.4 px，平均 IoU 0.9893；
   - 39 张真实困难样张（低光、逆光、杂乱、倾斜）：有效检出 34/39；旧版 DocQuadNet-256 高置信度仅约 17/39，且多处明显错裁。
 
-### 3. 透视校正与滤镜
+### 3. 透视校正、姿态矫正与滤镜
 
 - 原图永不改写；检测与成片处理的位图长边上限为 3200 px，以控制内存峰值。
-- 透视：`Matrix.setPolyToPoly` 四点映射源四边形到矩形，目标宽高取对边较长者，长边不超过 3200 px，抗锯齿 + 双线性过滤。
+- 基础透视：`Matrix.setPolyToPoly` 四点映射源四边形到矩形，长边不超过 3200 px，抗锯齿 + 双线性过滤。
+- 姿态融合（`PoseFusion.kt` + `PoseSensorTracker.kt`）：
+  - 加速计提供重力方向，用于初始化四元数并在每次采样时把预测重力方向拉向实测方向（比例增益 0.08）；
+  - 陀螺仪以 50 Hz 左右积分角速度更新四元数，单帧间隔超过 0.1 s 时忽略以防跳变；
+  - 输出 `tiltDeg`（屏幕法线与竖直方向夹角）、`rollDeg`（图像平面内顺时针横滚角）以及图像坐标系中的重力反方向单位向量 `(upX, upY)`，通过 `StateFlow` 以 60 ms 间隔发布；无陀螺仪时仅靠加速计仍可工作，无加速计时提示“姿态传感器不可用”。
+- 拍摄时取 `currentPose()` 与焦距像素写入 `ScanPage`；`LibraryStore` 以向后兼容字段持久化。
+- 成片姿态矫正（`SensorRectifier.kt` + `ImageProcessor.cropPerspectiveWithPose`）：
+  1. 由 `(upX, upY, tilt)` 还原重力反方向在针孔相机坐标系中的向量 `n = (upX·sinθ, upY·sinθ, -cosθ)`，即水平文稿平面的法线；
+  2. 用四角到单位正方形的单应矩阵 `H`，分别对两列 `h1/h2` 满足平面法线约束 `nᵀK⁻¹hᵢ = 0` 求解焦距，并与相机元数据焦距在 ±30% 内加权融合；
+  3. 用 `‖K⁻¹h1‖ / ‖K⁻¹h2‖` 得到物理长宽比，相比“取对边较长者”的朴素裁切可补偿俯拍倾角造成的纵向或横向透视压缩，并限制在朴素比例的 ±60% 内以防异常；
+  4. 比较重力方向与裁切结果的上/右方向，在倾角 ≥ 8° 且对齐度 ≥ 0.80 时自动旋转 0°/90°/180°/270°，修正横拍、倒拍或纸张侧放；
+  5. 把长宽比与旋转合并进目标尺寸和目标角点顺序，仍只做一次透视插值；全部未触发时保持原行为。
 - 滤镜：
   - 增强：每通道 1.5%–98.5% 分位拉伸并裁切到 0..255；通道跨度不足 40 时跳过以防噪点；
   - 黑白：亮度分位拉伸后取 Otsu 全局阈值二值化；
@@ -80,7 +95,15 @@ Lumina Scan 是一款完全离线、开源的 Android 文档扫描应用：用�
   - 原图：仅做透视校正，不额外增强。
 - 成片以 JPEG 质量 92 写入应用缓存目录；每页将角点（8 个归一化浮点）、滤镜、原图名、成片名、尺寸、时间与置信度写入 JSON 索引。
 
-### 4. 液态玻璃 UI
+### 4. 实时文稿光圈
+
+- 相关代码：`PreviewDocumentAnalyzer.kt`、`PreviewDocumentScanner.kt`、`CameraScreen.kt`。
+- `ImageAnalysis` 使用 `STRATEGY_KEEP_ONLY_LATEST`，分析线程每帧先按 `rotationDegrees` 将 `ImageProxy.toBitmap()` 结果旋正，再缩放到 256×256 交给 `PreviewDocumentScanner`；检测节流约 320 ms，丢帧不影响相机预览与拍照。
+- `PreviewDocumentScanner` 维护 7 个分支：LC100 原图 / 亮度均衡 / 自动对比度 / 局部归一化，SA24 原图 / 亮度均衡 / 局部归一化。命中后锁定该分支（连续两帧未命中才继续轮询），并把最近一次有效结果保留 1.5 s；轻量分支先试，主模型只在需要时加载。
+- `LiveQuadSmoother` 对四角做指数平滑（α = 0.48），单角位移超过 0.24 时直接跳转；短时未检出保留 1.1 s 并渐隐，前 650 ms 视为“新鲜”。
+- `LiveDocumentRingOverlay` 将正向归一化四角按 `FILL_CENTER` 中心裁剪映射到预览视图，用 4 层描边叠加出柔光闭合光圈、内侧淡填充与四角光点，并带 1.4 s 呼吸动画；光圈置顶后静态取景框只保留淡虚线、参考网格与低透明度提示，AI 状态点同时变为薄荷绿。
+
+### 5. 液态玻璃 UI
 
 - `AuroraBackground`：16 秒往返动画，在 Canvas 上绘制蓝、紫、青、桃色径向光球与斜向高光，`drawBehind` 只重绘不重组。
 - `GlassSurface` / `GlassCard`：彩色环境光阴影 → 形状裁剪 → 玻璃填充（白到冰蓝渐变、左上径向高光、右下蓝色透出、顶部镜面细线）→ 渐变描边。
@@ -119,12 +142,12 @@ LuminaScan/
 │       │   ├── java/com/luminascan/app/
 │       │   │   ├── LuminaApp.kt / MainActivity.kt
 │       │   │   ├── base/LogUtil.kt
-│       │   │   ├── common/              # AppPrefs、QuadGeometry、ImageStore、ImageProcessor、PageRenderer
+│       │   │   ├── common/              # AppPrefs、QuadGeometry、PoseFusion、SensorRectifier、ImageStore、ImageProcessor、PageRenderer
 │       │   │   ├── database/            # ScanPage、LibraryStore、ScanRepository
-│       │   │   ├── ml/                  # DocAlignerModel、DocAlignerPostprocessor、AlignerPreprocess、DocumentDetector
+│       │   │   ├── ml/                  # DocAlignerModel、DocAlignerPostprocessor、AlignerPreprocess、DocumentDetector、PreviewDocumentScanner
 │       │   │   ├── feature/
 │       │   │   │   ├── home/            # HomeScreen、HomeViewModel
-│       │   │   │   ├── camera/          # CameraScreen、CameraViewModel、CameraBinder
+│       │   │   │   ├── camera/          # CameraScreen、CameraViewModel、CameraBinder、PoseSensorTracker、PreviewDocumentAnalyzer
 │       │   │   │   ├── editor/          # EditorScreen、EditorViewModel、CropOverlay
 │       │   │   │   ├── batch/           # BatchScreen、BatchViewModel、BatchTopBar 等多页组件
 │       │   │   │   ├── export/          # ExportManager、ExportSheet
@@ -133,7 +156,7 @@ LuminaScan/
 │       │   │       ├── theme/           # 颜色、字体、间距、Material 主题
 │       │   │       └── components/      # AuroraBackground、Glass、Illustrations
 │       │   └── res/                     # 字符串、颜色、主题、字体、图标
-│       └── test/                        # JVM 单元测试（含真实模型输出黄金样例）
+│       └── test/                        # JVM 单元测试（含真实模型输出黄金样例、姿态融合与校正几何测试）
 ├── docs/OPEN_SOURCE_REFERENCES.md
 ├── signing/README.md                    # 签名说明（密钥不入库）
 ├── THIRD_PARTY_NOTICES.md
@@ -151,7 +174,7 @@ LuminaScan/
 export JAVA_HOME=/path/to/jdk17
 export ANDROID_HOME=/path/to/android-sdk
 
-# 单元测试（25 个用例）
+# 单元测试（47 个用例）
 ./gradlew :app:testDebugUnitTest
 
 # Debug APK
@@ -178,25 +201,31 @@ APK 输出：`app/build/outputs/apk/release/app-release.apk`。
 
 ## 测试与验证
 
-- JVM 单元测试 `25/25` 通过：
+- JVM 单元测试 `47/47` 通过：
   - `QuadGeometryTest`（11 项）：角点规范化与凸性、面积、边长、归一化合理性、裁切目标尺寸；
   - `DocAlignerPostprocessorTest`（7 项）：真实模型输出黄金热图（四角误差 < 0.008 归一化单位）、高斯峰解码、峰值连通域选择、弱峰/空白回退、置信度取最小值、退化四边形拒绝、通道乱序规范化；
-  - `AlignerPreprocessTest`（7 项）：自动对比度、亮度直方图均衡、局部光照归一化、边界反射、BGR 平面写入、非法尺寸拒绝，以及与 Python 参考实现逐像素比对的预处理黄金向量（最大偏差 ≤ 1 灰阶）。
-- 发布包：`LuminaScan-1.2.0-release.apk`，约 111 MB，SHA-256 `68fd2f5baf0a897d58b6ca718470dfa81cfed5f35061442c7f7c27d55b19f6ee`。
+  - `AlignerPreprocessTest`（7 项）：自动对比度、亮度直方图均衡、局部光照归一化、边界反射、BGR 平面写入、非法尺寸拒绝，以及与 Python 参考实现逐像素比对的预处理黄金向量（最大偏差 ≤ 1 灰阶）；
+  - `PoseFusionTest`（8 项）：初始空状态、平放/竖立/前倾/横滚的倾角与重力方向、陀螺仪积分、加速计拉回漂移、异常时间间隔忽略；
+  - `SensorRectifierTest`（9 项）：正面拍摄不触发、15°/25°/30°/40° 倾角下由姿态法线 + 单应矩阵恢复 A4 真实长宽比、目标尺寸与最大边限制、焦距提示回退、四个重力方向的 0°/90°/180°/270° 自动摆正、接近平放不旋转、旋转后宽高交换、整幅画面/空姿态安全跳过；
+  - `LiveQuadSmootherTest`（5 项）：首次命中、指数平滑、大跳变吸附、短时保持与渐隐过期、重置。
+- 发布包：`LuminaScan-1.3.0-release.apk`，约 111 MB，SHA-256 `262193118b55d0b94eba1cfc31918bc2d50425f2a4ede973f8f56a3720040221`。
 - 发布包校验：
   - `apksigner verify`：v2 签名有效，证书 `CN=Lumina Scan`；
-  - `aapt2 dump badging`：`com.luminascan.app`、`versionName 1.2.0`、`versionCode 3`、`targetSdk 35`、`minSdk 26`、`native-code: arm64-v8a, armeabi-v7a`；
+  - `aapt2 dump badging`：`com.luminascan.app`、`versionName 1.3.0`、`versionCode 4`、`targetSdk 35`、`minSdk 26`、`native-code: arm64-v8a, armeabi-v7a`；
   - `zipalign -c -P 16 4`：通过（支持 16 KB 页大小）；
   - 权限仅有 `CAMERA`、旧系统 `WRITE_EXTERNAL_STORAGE` 与 `READ_EXTERNAL_STORAGE`（均为 maxSdkVersion=28，后者由 CameraX 合并）与 AndroidX 内部动态接收器权限，无 `INTERNET`。
 - 修复了 1.0.0 首次构建的启动闪退：首页曾将自适应图标 XML（`R.mipmap.ic_launcher`）传给 `painterResource`，现改为独立位图 `R.drawable.ic_brand_mark`。
+- 1.3.0 新增实时文稿光圈与姿态校正；相机页、编辑页与多页批处理均接入姿态参数。
 - 沙箱无 KVM，运行时验证受限；未进行真机相机实拍验证，建议在真机安装后实测拍摄、AI 裁切与导出。
 
 > 真实相机最大分辨率取决于设备厂商的 Camera2 实现；模拟器使用虚拟摄像头，适合验证界面、AI 推理、保存与导出路径，不能代表真机传感器分辨率。
 
 ## 已知限制
 
-- 仅支持单页四边形文档；未实现书页展平、OCR、文字识别或更多拍摄控制。
+- 仅支持单页四边形文档；未实现书页曲面展平、OCR、文字识别或更多拍摄控制。
 - 固定竖屏，未单独适配横屏/平板。
+- 姿态校正基于“文稿位于水平面”的假设，并依赖相机焦距元数据或单张图像解算的焦距；对明显卷曲、折痕或严重非平面纸张无法还原，极端倾角（超过约 60°）下长宽比估计会变不可靠并被限制在安全范围内。设备缺少陀螺仪仍可用加速计估计倾角与方向，但动态响应变慢；缺少加速计时自动跳过姿态校正。
+- 实时光圈依赖预览帧分析，首次打开相机时主模型加载与预览推理会让光圈晚 1–2 秒出现；设备若不支持三用例并发，或预览帧中未检出清晰四边，则保留静态取景框。
 - 角点可自由拖动；若拖成严重凹形或自交，后处理会按质心角度重新排序，成片可能不符合预期，可用“重新识别”恢复。
 - 原图位于 `Android/data/...` 应用专属目录，部分文件管理器访问受限，卸载应用会被删除；长期归档请使用导出。
 - 成片处理长边上限 3200 px（约 270–300 DPI A4），原图仍保留最大分辨率。

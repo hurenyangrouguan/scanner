@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Photo
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.ScreenRotationAlt
 import androidx.compose.material.icons.rounded.Tonality
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.CircularProgressIndicator
@@ -293,8 +294,45 @@ private fun EditorStage(
                     onDragEnd = onDragEnd
                 )
             }
+            val page = state.page
+            if (!state.isPreparing && state.isPreviewMode && page != null && page.isPoseCorrected && page.poseTiltDeg >= 0f) {
+                PoseCorrectedBadge(
+                    tiltDeg = page.poseTiltDeg,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(14.dp)
+                )
+            }
             TransientMessageOverlay(state = state, modifier = Modifier.align(Alignment.BottomCenter))
         }
+    }
+}
+
+@Composable
+private fun PoseCorrectedBadge(tiltDeg: Float, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0xC20A1226))
+            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(50))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.ScreenRotationAlt,
+            contentDescription = null,
+            tint = Color(0xFF7CF2FF),
+            modifier = Modifier.size(13.dp)
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = stringResource(R.string.editor_pose_badge, tiltDeg.roundToInt()),
+            style = MaterialTheme.typography.labelMedium.copy(
+                color = Color.White.copy(alpha = 0.92f),
+                fontSize = 10.5.sp
+            ),
+            maxLines = 1
+        )
     }
 }
 

@@ -91,6 +91,12 @@ class LibraryStore(context: Context) {
             item.put("isPrepared", page.isPrepared)
             item.put("aiConfidence", page.aiConfidence.toDouble())
             item.put("isUsedAi", page.isUsedAi)
+            item.put("poseTiltDeg", page.poseTiltDeg.toDouble())
+            item.put("poseRollDeg", page.poseRollDeg.toDouble())
+            item.put("poseUpX", page.poseUpX.toDouble())
+            item.put("poseUpY", page.poseUpY.toDouble())
+            item.put("focalPx", page.focalPx.toDouble())
+            item.put("isPoseCorrected", page.isPoseCorrected)
             array.put(item)
         }
         root.put("pages", array)
@@ -125,7 +131,13 @@ class LibraryStore(context: Context) {
                     updatedAt = item.optLong("updatedAt"),
                     isPrepared = item.optBoolean("isPrepared"),
                     aiConfidence = item.optDouble("aiConfidence", 0.0).toFloat(),
-                    isUsedAi = item.optBoolean("isUsedAi")
+                    isUsedAi = item.optBoolean("isUsedAi"),
+                    poseTiltDeg = item.optDouble("poseTiltDeg", -1.0).toFloat(),
+                    poseRollDeg = item.optDouble("poseRollDeg", 0.0).toFloat(),
+                    poseUpX = item.optDouble("poseUpX", 0.0).toFloat(),
+                    poseUpY = item.optDouble("poseUpY", -1.0).toFloat(),
+                    focalPx = item.optDouble("focalPx", 0.0).toFloat(),
+                    isPoseCorrected = item.optBoolean("isPoseCorrected", false)
                 )
             )
         }
@@ -137,6 +149,6 @@ class LibraryStore(context: Context) {
         private const val TAG = "LibraryStore"
         private const val INDEX_DIR = "library"
         private const val INDEX_FILE = "index.json"
-        private const val INDEX_VERSION = 1
+        private const val INDEX_VERSION = 2
     }
 }
