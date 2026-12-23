@@ -31,8 +31,16 @@ data class ScanPage(
     val poseUpX: Float = 0f,
     val poseUpY: Float = -1f,
     val focalPx: Float = 0f,
-    val isPoseCorrected: Boolean = false
-)
+    val isPoseCorrected: Boolean = false,
+    val renderVersion: Int = LEGACY_RENDER_VERSION
+) {
+
+    companion object {
+
+        const val CURRENT_RENDER_VERSION = 2
+        const val LEGACY_RENDER_VERSION = 1
+    }
+}
 
 /**
  * 提取页面记录的拍摄姿态，无有效姿态时返回 null。

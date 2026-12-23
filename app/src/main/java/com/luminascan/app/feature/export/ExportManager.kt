@@ -75,7 +75,9 @@ object ExportManager {
             val prepared = ArrayList<ScanPage>(pages.size)
             for (page in pages.sortedBy { it.createdAt }) {
                 val processed = page.processedName?.let { ImageStore.processedFile(appContext, it) }
-                val isReady = processed != null && processed.exists() && processed.length() > 0
+                val isReady = page.isPrepared &&
+                    page.renderVersion >= ScanPage.CURRENT_RENDER_VERSION &&
+                    processed != null && processed.exists() && processed.length() > 0
                 if (isReady) {
                     prepared.add(page)
                 } else {

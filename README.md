@@ -80,6 +80,7 @@ Lumina Scan 是一款完全离线、开源的 Android 文档扫描应用：用�
   - 解码采样同时受目标长边、EXIF 方向旋转所需临时副本与堆预算约束，只选择满足条件的最小 2 的幂采样倍率，不再把 4000 px 原图固定压成 2000 px；
   - 12 MP（4000×3000）在常见设备上保持全分辨率；48 MP（8000×6000）在 512 MB 堆设备上解码到 4000×3000，在 768 MB 堆设备上可保留 8000×6000；108 MP 输出约 6000×4500；
   - 滤镜改为 64 行分条读写，取消整图 `IntArray` 副本；裁切后立即回收源位图；透视输出内存不足时把目标长边按 2/3 递减并重新执行同一次透视裁切，不再错误回退为整图缩放。
+  - 成片缓存 JPEG 质量由 92 提升到 98；页面索引新增 `renderVersion`，旧版低分辨率成片在打开、导出或批处理时自动按新高清管线重渲染。
 - 基础透视：`Matrix.setPolyToPoly` 四点映射源四边形到矩形，抗锯齿 + 双线性过滤，目标尺寸受上述动态长边上限约束。
 - 姿态融合（`PoseFusion.kt` + `PoseSensorTracker.kt`）：
   - 加速计提供重力方向，用于初始化四元数并在每次采样时把预测重力方向拉向实测方向（比例增益 0.08）；
@@ -212,7 +213,7 @@ APK 输出：`app/build/outputs/apk/release/app-release.apk`。
   - `PoseFusionTest`（8 项）：初始空状态、平放/竖立/前倾/横滚的倾角与重力方向、陀螺仪积分、加速计拉回漂移、异常时间间隔忽略；
   - `SensorRectifierTest`（9 项）：正面拍摄不触发、15°/25°/30°/40° 倾角下由姿态法线 + 单应矩阵恢复 A4 真实长宽比、目标尺寸与最大边限制、焦距提示回退、四个重力方向的 0°/90°/180°/270° 自动摆正、接近平放不旋转、旋转后宽高交换、整幅画面/空姿态安全跳过；
   - `LiveQuadSmootherTest`（5 项）：首次命中、指数平滑、大跳变吸附、短时保持与渐隐过期、重置。
-- 发布包：`LuminaScan-1.3.1-release.apk`，约 111 MB，SHA-256 `c95de131d3cbd6bea0a001247f3d8f2264472a540ad9042e53cf27f982225746`。
+- 发布包：`LuminaScan-1.3.1-release.apk`，约 111 MB，SHA-256 `4fb4eeefb282475907b70c48c17156aea50ac378c1499bd7852f02db4e105aa7`。
 - 发布包校验：
   - `apksigner verify`：v2 签名有效，证书 `CN=Lumina Scan`；
   - `aapt2 dump badging`：`com.luminascan.app`、`versionName 1.3.1`、`versionCode 5`、`targetSdk 35`、`minSdk 26`、`native-code: arm64-v8a, armeabi-v7a`；

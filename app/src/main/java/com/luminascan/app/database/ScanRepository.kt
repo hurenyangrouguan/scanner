@@ -102,7 +102,15 @@ class ScanRepository private constructor(context: Context) {
 
     private suspend fun loadLocked() {
         val loaded = withContext(Dispatchers.IO) {
-            mStore.load().sortedByDescending { it.createdAt }
+            mStore.load()
+                .map { page ->
+                    if (page.isPrepared && page.renderVersion < ScanPage.CURRENT_RENDER_VERSION) {
+                        page.copy(isPrepared = false)
+                    } else {
+                        page
+                    }
+                }
+                .sortedByDescending { it.createdAt }
         }
         mPages.value = loaded
         mIsLoaded = true

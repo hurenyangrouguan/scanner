@@ -333,7 +333,8 @@ class EditorViewModel(
                 isPrepared = true,
                 aiConfidence = detection.confidence,
                 isUsedAi = detection.isAiUsed && !detection.isFallback,
-                isPoseCorrected = outcome.isPoseCorrected
+                isPoseCorrected = outcome.isPoseCorrected,
+                renderVersion = ScanPage.CURRENT_RENDER_VERSION
             )
             withContext(Dispatchers.IO) { mRepository.updatePage(updated) }
             mUiState.update {
@@ -405,7 +406,8 @@ class EditorViewModel(
                     filterKey = filter.key,
                     updatedAt = System.currentTimeMillis(),
                     isPrepared = true,
-                    isPoseCorrected = outcome.isPoseCorrected
+                    isPoseCorrected = outcome.isPoseCorrected,
+                    renderVersion = ScanPage.CURRENT_RENDER_VERSION
                 )
                 withContext(Dispatchers.IO) { mRepository.updatePage(updated) }
                 if (generation == mRenderGeneration) {

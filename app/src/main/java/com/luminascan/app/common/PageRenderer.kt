@@ -59,7 +59,8 @@ object PageRenderer {
                 filterKey = filter.key,
                 updatedAt = now,
                 isPrepared = true,
-                isPoseCorrected = cropResult.isPoseCorrected
+                isPoseCorrected = cropResult.isPoseCorrected,
+                renderVersion = ScanPage.CURRENT_RENDER_VERSION
             )
         } catch (e: OutOfMemoryError) {
             LogUtil.e(TAG, "成片渲染内存不足", e)

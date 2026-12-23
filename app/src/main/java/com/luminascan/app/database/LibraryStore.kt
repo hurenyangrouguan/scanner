@@ -97,6 +97,7 @@ class LibraryStore(context: Context) {
             item.put("poseUpY", page.poseUpY.toDouble())
             item.put("focalPx", page.focalPx.toDouble())
             item.put("isPoseCorrected", page.isPoseCorrected)
+            item.put("renderVersion", page.renderVersion)
             array.put(item)
         }
         root.put("pages", array)
@@ -137,7 +138,8 @@ class LibraryStore(context: Context) {
                     poseUpX = item.optDouble("poseUpX", 0.0).toFloat(),
                     poseUpY = item.optDouble("poseUpY", -1.0).toFloat(),
                     focalPx = item.optDouble("focalPx", 0.0).toFloat(),
-                    isPoseCorrected = item.optBoolean("isPoseCorrected", false)
+                    isPoseCorrected = item.optBoolean("isPoseCorrected", false),
+                    renderVersion = item.optInt("renderVersion", ScanPage.LEGACY_RENDER_VERSION)
                 )
             )
         }

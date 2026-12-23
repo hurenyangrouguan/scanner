@@ -136,7 +136,7 @@ class BatchViewModel(
     }
 
     private fun isReady(context: Context, page: ScanPage): Boolean {
-        if (!page.isPrepared) {
+        if (!page.isPrepared || page.renderVersion < ScanPage.CURRENT_RENDER_VERSION) {
             return false
         }
         val file = page.processedName?.let { ImageStore.processedFile(context, it) } ?: return false
@@ -218,7 +218,8 @@ class BatchViewModel(
             isPrepared = true,
             aiConfidence = detection.confidence,
             isUsedAi = detection.isAiUsed && !detection.isFallback,
-            isPoseCorrected = outcome.isPoseCorrected
+            isPoseCorrected = outcome.isPoseCorrected,
+            renderVersion = ScanPage.CURRENT_RENDER_VERSION
         )
         withContext(Dispatchers.IO) { mRepository.updatePage(updated) }
         return updated
