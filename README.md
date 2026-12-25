@@ -3,7 +3,7 @@
 Lumina Scan 是一款完全离线、开源的 Android 文档扫描应用：用摄像头最大分辨率拍摄纸质文档，由端侧 AI 模型 DocAligner（FastViT-SA24 主模型 + LC100 辅助模型）自动识别纸张四边，完成透视裁切与画质增强，并结合加速计与陀螺仪校正拍摄倾角造成的透视比例与方向偏差，以 A4 PDF 或逐页 JPG 导出到 `Download/scanner`。界面采用自研的液态玻璃设计语言：流动极光背景、半透明玻璃卡片、镜面高光、细描边与柔和投影。
 
 - 包名：`com.luminascan.app`
-- 版本：`1.3.1`（versionCode 5）
+- 版本：`1.3.2`（versionCode 6）
 - 系统要求：Android 8.0+（minSdk 26），targetSdk / compileSdk 35
 - 应用代码许可：GPL-3.0，见 [LICENSE](LICENSE)
 - 第三方组件与模型：见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
@@ -16,7 +16,7 @@ Lumina Scan 是一款完全离线、开源的 Android 文档扫描应用：用�
 | 需求 | 实现 |
 | --- | --- |
 | 最大分辨率拍摄 | 通过 Camera2 读取传感器支持的最大 JPEG 尺寸，作为 CameraX `ImageCapture` 目标分辨率；`CAPTURE_MODE_MAXIMIZE_QUALITY` + JPEG 质量 100；顶部实时显示实际选中的分辨率。 |
-| AI 自动矩形裁切 | 端侧 ONNX Runtime 运行 DocAligner FastViT-SA24（主模型，83 MB）+ LC100（辅助，4.8 MB），随 APK 打包；四角热图 + 阈值连通域质心 + 几何校验；低光/逆光/阴影场景自动切换亮度均衡与局部光照归一化变体；全部未命中时回退整幅画面。 |
+| AI 自动矩形裁切 | 端侧 ONNX Runtime 运行 DocAligner FastViT-SA24（主模型，83 MB）+ LC100（辅助，4.8 MB），随 APK 打包；四角热图 + 阈值连通域质心 + 几何校验；低光/逆光/阴影场景自动切换亮度均衡与局部光照归一化变体；检出后再做边缘吸附与向外安全扩边，避免边框偏内切掉页边内容；全部未命中时回退整幅画面。 |
 | 液态玻璃 UI | 自研极光背景、玻璃卡片、玻璃胶囊按钮、玻璃分段器、玻璃滤镜卡、底部弹层与弹窗；主视觉为 Canvas 绘制的叠页与流动扫描光束。 |
 | 导出 PDF / 图片 | 单页或图库多选批量导出；PDF 为多页 A4 版式，图片为逐页 JPG；统一写入 `Download/scanner`，目录不存在时自动创建。 |
 | 原图留存 | 相机拍摄的原始 JPEG 直接保存到应用专属目录，保持全分辨率，不因裁切或滤镜而改写。 |
@@ -69,9 +69,15 @@ Lumina Scan 是一款完全离线、开源的 Android 文档扫描应用：用�
   2. 否则依次计算亮度直方图均衡（`lumaEqualize`）与局部光照归一化（25×25 均值除法 + 自动对比度，`localNormalize`），取 SA24 置信度最高者；
   3. SA24 均不可用时，LC100 在均衡、原图、局部归一化、自动对比度四个变体上各跑一次，取置信度最高且 ≥ 0.45 的结果；
   4. 全部失败则回退整幅画面，绝不输出低置信度乱裁。
+- 边界吸附与安全扩边（`EdgeSnapRefiner.kt`）：
+  1. AI 检出后把成图缩到长边不超过 1024 px 的灰度图，沿每条 AI 边向外搜索 0–5.5% 边长（约 33 个采样步长），每个步长在 15 个沿边位置比较边界内外 ±δ 的亮度跃变并取中位数，抑制局部文字与杂物干扰；
+  2. 对跃变曲线做 3 点平滑，按“相对峰值强度 − 0.28×外移比例”选峰，避免跳过近处纸边去吸附远处背景强边缘；峰值不足时只外移 0.4% 保护边；
+  3. 四边平移后求相邻直线交点得到新四角，校验凸性、归一化范围与面积增长比（0.98–1.30）；失败时退化为 0.4% 径向扩边，再失败则保留原框；
+  4. 仅在 AI 检测阶段执行，结果随页面角点持久化；手动拖动角点后不会再被自动扩边；
+  5. 页面渲染版本升到 3：旧版已生成的页面在打开、批处理或导出时会自动重新识别/吸附（导出路径对旧成片补做一次吸附后重渲染）。
 - 离线基准（与 Android 实现同算法的 Python 复刻，测试样张不随 APK 分发）：
-  - 16 张多背景合成挑战集（木纹/格纹/布料/蓝夹、回执与报告、阴影/偏色/干扰物）：0 失败，平均角点误差 3.4 px，平均 IoU 0.9893；
-  - 39 张真实困难样张（低光、逆光、杂乱、倾斜）：有效检出 34/39；旧版 DocQuadNet-256 高置信度仅约 17/39，且多处明显错裁。
+  - 16 张多背景合成挑战集（木纹/格纹/布料/蓝夹、回执与报告、阴影/偏色/干扰物）：0 失败，边界吸附前平均角点误差 3.4 px、平均 IoU 0.9893；吸附后四角落在纸边外约 0.4% 保护边处，不再向内切边；
+  - 39 张真实困难样张（低光、逆光、杂乱、倾斜）：有效检出 34/39；边界吸附原型在 1024 px 灰度尺度与全分辨率结果的角点平均差 0.6 px，主要对偏内边框做 0.5%–5.5% 的外移修正。
 
 ### 3. 透视校正、姿态矫正与滤镜
 
@@ -147,7 +153,7 @@ LuminaScan/
 │       │   ├── java/com/luminascan/app/
 │       │   │   ├── LuminaApp.kt / MainActivity.kt
 │       │   │   ├── base/LogUtil.kt
-│       │   │   ├── common/              # AppPrefs、QuadGeometry、PoseFusion、SensorRectifier、ImageStore、ImageProcessor、PageRenderer
+│       │   │   ├── common/              # AppPrefs、QuadGeometry、EdgeSnapRefiner、PoseFusion、SensorRectifier、ImageStore、ImageProcessor、PageRenderer
 │       │   │   ├── database/            # ScanPage、LibraryStore、ScanRepository
 │       │   │   ├── ml/                  # DocAlignerModel、DocAlignerPostprocessor、AlignerPreprocess、DocumentDetector、PreviewDocumentScanner
 │       │   │   ├── feature/
@@ -206,21 +212,22 @@ APK 输出：`app/build/outputs/apk/release/app-release.apk`。
 
 ## 测试与验证
 
-- JVM 单元测试 `47/47` 通过：
+- JVM 单元测试 `52/52` 通过：
   - `QuadGeometryTest`（11 项）：角点规范化与凸性、面积、边长、归一化合理性、裁切目标尺寸；
   - `DocAlignerPostprocessorTest`（7 项）：真实模型输出黄金热图（四角误差 < 0.008 归一化单位）、高斯峰解码、峰值连通域选择、弱峰/空白回退、置信度取最小值、退化四边形拒绝、通道乱序规范化；
   - `AlignerPreprocessTest`（7 项）：自动对比度、亮度直方图均衡、局部光照归一化、边界反射、BGR 平面写入、非法尺寸拒绝，以及与 Python 参考实现逐像素比对的预处理黄金向量（最大偏差 ≤ 1 灰阶）；
   - `PoseFusionTest`（8 项）：初始空状态、平放/竖立/前倾/横滚的倾角与重力方向、陀螺仪积分、加速计拉回漂移、异常时间间隔忽略；
   - `SensorRectifierTest`（9 项）：正面拍摄不触发、15°/25°/30°/40° 倾角下由姿态法线 + 单应矩阵恢复 A4 真实长宽比、目标尺寸与最大边限制、焦距提示回退、四个重力方向的 0°/90°/180°/270° 自动摆正、接近平放不旋转、旋转后宽高交换、整幅画面/空姿态安全跳过；
-  - `LiveQuadSmootherTest`（5 项）：首次命中、指数平滑、大跳变吸附、短时保持与渐隐过期、重置。
-- 发布包：`LuminaScan-1.3.1-release.apk`，约 111 MB，SHA-256 `4fb4eeefb282475907b70c48c17156aea50ac378c1499bd7852f02db4e105aa7`。
+  - `LiveQuadSmootherTest`（5 项）：首次命中、指数平滑、大跳变吸附、短时保持与渐隐过期、重置；
+  - `EdgeSnapRefinerTest`（5 项）：AI 框向内偏移时吸附回纸边并加 0.4% 保护边、低对比背景下只小幅外扩、超大偏移受最大搜索距离限制、整幅画面拒绝吸附、结果保持凸性与单位范围。
+- 发布包：`LuminaScan-1.3.2-release.apk`，约 111 MB，SHA-256 `a01e34f52ec8e546e2c8dfd7d419b2c8e60e4af6d03d5d419daf7d8925f60515`。
 - 发布包校验：
   - `apksigner verify`：v2 签名有效，证书 `CN=Lumina Scan`；
-  - `aapt2 dump badging`：`com.luminascan.app`、`versionName 1.3.1`、`versionCode 5`、`targetSdk 35`、`minSdk 26`、`native-code: arm64-v8a, armeabi-v7a`；
+  - `aapt2 dump badging`：`com.luminascan.app`、`versionName 1.3.2`、`versionCode 6`、`targetSdk 35`、`minSdk 26`、`native-code: arm64-v8a, armeabi-v7a`；
   - `zipalign -c -P 16 4`：通过（支持 16 KB 页大小）；
   - 权限仅有 `CAMERA`、旧系统 `WRITE_EXTERNAL_STORAGE` 与 `READ_EXTERNAL_STORAGE`（均为 maxSdkVersion=28，后者由 CameraX 合并）与 AndroidX 内部动态接收器权限，无 `INTERNET`。
 - 修复了 1.0.0 首次构建的启动闪退：首页曾将自适应图标 XML（`R.mipmap.ic_launcher`）传给 `painterResource`，现改为独立位图 `R.drawable.ic_brand_mark`。
-- 1.3.0 新增实时文稿光圈与姿态校正；1.3.1 修复解码采样导致的分辨率腰斩与成片压缩偏糊问题。
+- 1.3.0 新增实时文稿光圈与姿态校正；1.3.1 修复解码采样导致的分辨率腰斩与成片压缩偏糊问题；1.3.2 加入 AI 边框的边界吸附与向外安全扩边。
 - 沙箱无 KVM，运行时验证受限；未进行真机相机实拍验证，建议在真机安装后实测拍摄、AI 裁切与导出。
 
 > 真实相机最大分辨率取决于设备厂商的 Camera2 实现；模拟器使用虚拟摄像头，适合验证界面、AI 推理、保存与导出路径，不能代表真机传感器分辨率。

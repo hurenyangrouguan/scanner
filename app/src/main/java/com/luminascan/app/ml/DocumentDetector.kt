@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import com.luminascan.app.base.LogUtil
+import com.luminascan.app.common.EdgeSnapRefiner
 import com.luminascan.app.common.QuadGeometry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -55,7 +56,8 @@ object DocumentDetector {
     suspend fun detect(context: Context, bitmap: Bitmap): DocumentDetection {
         return try {
             val base = withContext(Dispatchers.Default) { resizeTo256(bitmap) }
-            withContext(Dispatchers.Default) { runCascade(context, base) }
+            val raw = withContext(Dispatchers.Default) { runCascade(context, base) }
+            withContext(Dispatchers.Default) { refineEdges(bitmap, raw) }
         } catch (e: OrtException) {
             LogUtil.e(TAG, "端侧模型推理失败", e)
             fullFrameDetection(0f, "AI 推理失败，已保留整幅画面")
@@ -75,6 +77,21 @@ object DocumentDetector {
             LogUtil.e(TAG, "AI 裁切内存不足", e)
             fullFrameDetection(0f, "内存不足，已保留整幅画面")
         }
+    }
+
+    private fun refineEdges(bitmap: Bitmap, detection: DocumentDetection): DocumentDetection {
+        if (detection.isFallback) {
+            return detection
+        }
+        val snapped = EdgeSnapRefiner.refineBitmap(bitmap, detection.corners)
+        if (!snapped.isRefined) {
+            return detection
+        }
+        LogUtil.i(TAG, "边界外扩吸附: source=${detection.source}, shifts=${snapped.shifts}")
+        return detection.copy(
+            corners = snapped.cornersFlat,
+            source = "${detection.source}+snap"
+        )
     }
 
     private fun resizeTo256(src: Bitmap): IntArray {
