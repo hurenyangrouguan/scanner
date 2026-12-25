@@ -46,8 +46,8 @@ class GrayImage(
  * 边缘吸附结果。
  *
  * @param cornersFlat 校正后的归一化四角
- * @param isRefined 是否发生了扩边或吸附
- * @param shifts 四边外移像素数（基于灰度图尺度）
+ * @param isRefined 是否发生了边界校正
+ * @param shifts 四边位移像素数（正值向外、负值向内，基于灰度图尺度）
  * @author AI-Generated
  */
 data class EdgeSnapResult(
@@ -57,23 +57,24 @@ data class EdgeSnapResult(
 )
 
 /**
- * 沿 AI 四边向外搜索亮度跃变边界，修正边框偏内造成的少裁问题。
+ * 沿 AI 四边双向搜索纸边亮暗跃变，裁到纸边内侧并去除周边背景。
  *
  * @author AI-Generated
  */
 object EdgeSnapRefiner {
 
+    const val IN_FRAC = 0.04f
+    private const val OUT_FRAC = 0.035f
+    private const val TRIM_FRAC = 0.0025f
     private const val TAG = "EdgeSnapRefiner"
-    private const val MAX_OUT_FRAC = 0.055f
-    private const val GUARD_FRAC = 0.004f
     private const val MIN_CONTRAST = 6f
-    private const val PENALTY = 0.28f
+    private const val PENALTY = 0.30f
     private const val PEAK_KEEP = 0.55f
-    private const val GRID_STEPS = 32
+    private const val GRID_STEPS = 40
     private const val SAMPLE_COUNT = 15
     private const val MIN_SIDE_PX = 8f
-    private const val MIN_AREA_RATIO = 0.98
-    private const val MAX_AREA_RATIO = 1.30
+    private const val MIN_AREA_RATIO = 0.85
+    private const val MAX_AREA_RATIO = 1.25
     private const val GRAY_MAX_DIM = 1024
     private const val LUMA_R = 0.299f
     private const val LUMA_G = 0.587f
@@ -123,7 +124,7 @@ object EdgeSnapRefiner {
     }
 
     /**
-     * 在灰度图上修正 AI 四角。
+     * 在灰度图上双向修正 AI 四角。
      */
     fun refine(cornersFlat: List<Float>, gray: GrayImage): EdgeSnapResult {
         if (cornersFlat.size != 8) {
@@ -142,7 +143,7 @@ object EdgeSnapRefiner {
         for (i in 0 until 4) {
             val a = px[i]
             val b = px[(i + 1) % 4]
-            val line = adjustSide(gray, a, b, center) ?: return fallbackGuard(base)
+            val line = adjustSide(gray, a, b, center) ?: return fallbackTrim(base)
             lines.add(line)
             shifts.add(line.shift)
         }
@@ -151,12 +152,12 @@ object EdgeSnapRefiner {
             val prev = lines[(i + 3) % 4]
             val current = lines[i]
             val corner = intersect(prev.a, prev.b, current.a, current.b)
-                ?: return fallbackGuard(base)
+                ?: return fallbackTrim(base)
             refined.add(Pt((corner.x / w).coerceIn(0.0, 1.0), (corner.y / h).coerceIn(0.0, 1.0)))
         }
         val candidate = QuadGeometry.canonicalize(refined)
-        if (!isValidExpansion(base, candidate)) {
-            return fallbackGuard(base)
+        if (!isValidAdjustment(base, candidate)) {
+            return fallbackTrim(base)
         }
         return EdgeSnapResult(QuadGeometry.toFlat(candidate), true, shifts)
     }
@@ -181,11 +182,15 @@ object EdgeSnapRefiner {
         }
         val outX = -nx
         val outY = -ny
-        val maxOut = max(4f, MAX_OUT_FRAC * length.toFloat())
-        val step = max(1f, maxOut / GRID_STEPS)
-        val count = (maxOut / step).toInt() + 1
-        val ds = FloatArray(count) { it * step }
-        val delta = max(1.5f, 0.003f * length.toFloat())
+        val lengthF = length.toFloat()
+        val minD = -IN_FRAC * lengthF
+        val maxD = OUT_FRAC * lengthF
+        val maxAbs = max(IN_FRAC, OUT_FRAC) * lengthF
+        val total = maxD - minD
+        val step = max(0.5f, total / GRID_STEPS)
+        val count = (total / step).toInt() + 1
+        val ds = FloatArray(count) { (minD + it * step).coerceAtMost(maxD) }
+        val delta = max(1.5f, 0.003f * lengthF)
         val scores = FloatArray(count)
         for (k in 0 until count) {
             val d = ds[k]
@@ -208,23 +213,23 @@ object EdgeSnapRefiner {
             (prev + 2f * scores[index] + next) * 0.25f
         }
         val peak = smoothed.maxOrNull() ?: 0f
-        val guard = GUARD_FRAC * length.toFloat()
+        val trim = TRIM_FRAC * lengthF
         if (peak < MIN_CONTRAST) {
-            return shiftLine(a, b, outX, outY, guard)
+            return shiftLine(a, b, outX, outY, -trim)
         }
         var bestIndex = 0
         var bestScore = -Float.MAX_VALUE
         for (k in 0 until count) {
-            val value = smoothed[k] / peak - PENALTY * (ds[k] / maxOut)
+            val value = smoothed[k] / peak - PENALTY * (abs(ds[k]) / maxAbs)
             if (value > bestScore) {
                 bestScore = value
                 bestIndex = k
             }
         }
         val shift = if (smoothed[bestIndex] < PEAK_KEEP * peak) {
-            guard
+            -trim
         } else {
-            ds[bestIndex] + guard
+            ds[bestIndex] - trim
         }
         return shiftLine(a, b, outX, outY, shift)
     }
@@ -235,23 +240,23 @@ object EdgeSnapRefiner {
         return SideLine(Pt(a.x + dx, a.y + dy), Pt(b.x + dx, b.y + dy), shift)
     }
 
-    private fun fallbackGuard(base: List<Pt>): EdgeSnapResult {
+    private fun fallbackTrim(base: List<Pt>): EdgeSnapResult {
         val center = Pt(base.sumOf { it.x } / 4.0, base.sumOf { it.y } / 4.0)
-        val factor = 1.0 + 2.0 * GUARD_FRAC
-        val expanded = base.map {
+        val factor = 1.0 - 2.0 * TRIM_FRAC
+        val trimmed = base.map {
             Pt(
                 (center.x + (it.x - center.x) * factor).coerceIn(0.0, 1.0),
                 (center.y + (it.y - center.y) * factor).coerceIn(0.0, 1.0)
             )
         }
-        val candidate = QuadGeometry.canonicalize(expanded)
-        if (!isValidExpansion(base, candidate)) {
+        val candidate = QuadGeometry.canonicalize(trimmed)
+        if (!isValidAdjustment(base, candidate)) {
             return EdgeSnapResult(QuadGeometry.toFlat(base), false, emptyList())
         }
         return EdgeSnapResult(QuadGeometry.toFlat(candidate), true, emptyList())
     }
 
-    private fun isValidExpansion(base: List<Pt>, candidate: List<Pt>): Boolean {
+    private fun isValidAdjustment(base: List<Pt>, candidate: List<Pt>): Boolean {
         if (!QuadGeometry.isPlausibleNormalized(candidate, 0.02, 0.999)) {
             return false
         }

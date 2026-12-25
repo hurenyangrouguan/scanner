@@ -37,7 +37,7 @@ data class ScanPage(
 
     companion object {
 
-        const val CURRENT_RENDER_VERSION = 3
+        const val CURRENT_RENDER_VERSION = 4
         const val LEGACY_RENDER_VERSION = 1
     }
 }

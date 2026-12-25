@@ -13,10 +13,14 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import com.luminascan.app.base.LogUtil
+import com.luminascan.app.common.AppPrefs
+import com.luminascan.app.common.FilterType
+import com.luminascan.app.common.ImageProcessor
 import com.luminascan.app.common.ImageStore
 import com.luminascan.app.common.PageRenderer
 import com.luminascan.app.database.ScanPage
 import com.luminascan.app.database.ScanRepository
+import com.luminascan.app.ml.DocumentDetector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -81,7 +85,7 @@ object ExportManager {
                 if (isReady) {
                     prepared.add(page)
                 } else {
-                    val rendered = PageRenderer.render(appContext, page)
+                    val rendered = preparePage(appContext, page)
                     if (rendered == null) {
                         return@withContext ExportOutcome.Failure("第 ${prepared.size + 1} 页成片生成失败")
                     }
@@ -95,6 +99,36 @@ object ExportManager {
                 ExportFormat.IMAGES -> exportImages(appContext, prepared, timestamp)
             }
         }
+    }
+
+    private suspend fun preparePage(context: Context, page: ScanPage): ScanPage? {
+        if (page.renderVersion >= ScanPage.CURRENT_RENDER_VERSION) {
+            return PageRenderer.render(context, page)
+        }
+        if (!AppPrefs(context).isAutoCropEnabled()) {
+            return PageRenderer.render(context, page)
+        }
+        val original = ImageStore.originalFile(context, page.originalName)
+        val decoded = ImageStore.decodeOriented(original, ImageProcessor.maxProcessDim())
+            ?: return PageRenderer.render(context, page)
+        val detection = try {
+            DocumentDetector.detect(context, decoded)
+        } finally {
+            if (!decoded.isRecycled) {
+                decoded.recycle()
+            }
+        }
+        val base = page.copy(
+            corners = detection.corners,
+            aiConfidence = detection.confidence,
+            isUsedAi = detection.isAiUsed && !detection.isFallback
+        )
+        return PageRenderer.render(
+            context,
+            base,
+            detection.corners,
+            FilterType.fromKey(page.filterKey)
+        )
     }
 
     private fun exportPdf(context: Context, pages: List<ScanPage>, timestamp: String): ExportOutcome {

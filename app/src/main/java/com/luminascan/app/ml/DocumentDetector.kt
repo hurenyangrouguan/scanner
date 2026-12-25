@@ -87,7 +87,7 @@ object DocumentDetector {
         if (!snapped.isRefined) {
             return detection
         }
-        LogUtil.i(TAG, "边界外扩吸附: source=${detection.source}, shifts=${snapped.shifts}")
+        LogUtil.i(TAG, "边界吸附校正: source=${detection.source}, shifts=${snapped.shifts}")
         return detection.copy(
             corners = snapped.cornersFlat,
             source = "${detection.source}+snap"
